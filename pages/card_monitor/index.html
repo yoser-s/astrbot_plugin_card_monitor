@@ -1,0 +1,1040 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>卡片监控</title>
+<script src="/api/plugin/page/bridge-sdk.js"></script>
+<style>
+:root{
+  --bg:#f4f6fb;
+  --card:#ffffff;
+  --card-2:#f8fafc;
+  --text:#1f2937;
+  --muted:#6b7280;
+  --line:#e5e7eb;
+  --accent:#4f6ef7;
+  --accent-2:#3b5bdb;
+  --accent-soft:#eef2ff;
+  --danger:#e5484d;
+  --danger-soft:#fef2f2;
+  --ok:#16a34a;
+  --ok-soft:#ecfdf5;
+  --warn:#b45309;
+  --warn-soft:#fffbeb;
+  --radius:16px;
+  --shadow:0 12px 32px rgba(15,23,42,.07);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0f1117;
+    --card:#171a22;
+    --card-2:#1e2230;
+    --text:#e7eaf1;
+    --muted:#9aa3b2;
+    --line:#2a2f3d;
+    --accent:#7c8cff;
+    --accent-2:#6577ff;
+    --accent-soft:#232842;
+    --danger:#ff6b6b;
+    --danger-soft:#2a1b1e;
+    --ok:#4ade80;
+    --ok-soft:#12231a;
+    --warn:#fbbf24;
+    --warn-soft:#2a2414;
+    --shadow:0 14px 36px rgba(0,0,0,.4);
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  background:
+    radial-gradient(1200px 500px at 10% -10%, rgba(79,110,247,.10), transparent 60%),
+    radial-gradient(900px 420px at 100% 0%, rgba(124,140,255,.10), transparent 55%),
+    var(--bg);
+  color:var(--text);
+  font-size:14px;
+  line-height:1.55;
+  min-height:100vh;
+}
+.app{max-width:1020px;margin:0 auto;padding:26px 18px 108px}
+
+/* 顶部 */
+.topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:20px}
+.brand{display:flex;align-items:center;gap:14px}
+.logo{
+  width:46px;height:46px;border-radius:14px;flex:none;
+  display:flex;align-items:center;justify-content:center;
+  font-weight:700;font-size:19px;color:#fff;
+  background:linear-gradient(135deg,var(--accent),#8b5cf6);
+  box-shadow:0 10px 22px rgba(79,110,247,.32);
+}
+h1{font-size:21px;margin:0;letter-spacing:.2px}
+h2{font-size:16px;margin:0}
+.sub{margin:2px 0 0;color:var(--muted);font-size:12.5px}
+.top-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.status{
+  display:inline-flex;align-items:center;gap:7px;
+  font-size:12.5px;color:var(--muted);
+  padding:7px 12px;border-radius:999px;background:var(--card);
+  border:1px solid var(--line);white-space:nowrap;
+}
+.status::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
+.status.ok::before{background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.status.err{color:var(--danger)}
+.status.err::before{background:var(--danger);box-shadow:0 0 0 3px var(--danger-soft)}
+
+/* 卡片 */
+.card{
+  background:var(--card);border:1px solid var(--line);
+  border-radius:var(--radius);box-shadow:var(--shadow);
+  padding:20px;margin-bottom:16px;
+}
+.card.global{padding:20px 22px}
+.row-between{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.hint{color:var(--muted);font-size:12px;margin:4px 0 0}
+.hint.dirty{color:var(--warn);font-weight:500}
+.grid2{display:grid;grid-template-columns:1fr 220px;gap:18px;margin-top:18px}
+.field{display:flex;flex-direction:column;gap:7px;min-width:0}
+.field-label{font-size:12.5px;font-weight:600;color:var(--text)}
+.field-label .hint-inline{font-weight:400;color:var(--muted);margin-left:6px;font-size:11.5px}
+.input{
+  width:100%;padding:9px 12px;border-radius:11px;
+  border:1px solid var(--line);background:var(--card-2);color:var(--text);
+  font-size:13.5px;font-family:inherit;outline:none;
+  transition:border-color .15s, box-shadow .15s, background .15s;
+}
+.input::placeholder{color:var(--muted);opacity:.8}
+.input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);background:var(--card)}
+.input.mono{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:12.5px}
+textarea.input{resize:vertical;min-height:64px}
+
+/* 按钮 */
+.btn{
+  appearance:none;border:1px solid var(--line);background:var(--card);
+  color:var(--text);padding:8px 14px;border-radius:11px;
+  font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;
+  transition:transform .12s, background .15s, border-color .15s, opacity .15s;
+  white-space:nowrap;
+}
+.btn:hover{background:var(--card-2);border-color:var(--muted)}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent-2));border-color:transparent;color:#fff;box-shadow:0 8px 18px rgba(79,110,247,.24)}
+.btn.primary:hover{filter:brightness(1.05)}
+.btn.ghost{background:transparent}
+.btn.danger-ghost{background:transparent;color:var(--danger);border-color:transparent;padding:6px 10px}
+.btn.danger-ghost:hover{background:var(--danger-soft)}
+.btn.xs{padding:5px 10px;font-size:12px;border-radius:9px}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.icon-btn{
+  appearance:none;border:none;background:transparent;color:var(--muted);
+  width:28px;height:28px;border-radius:8px;cursor:pointer;font-size:13px;flex:none;
+}
+.icon-btn:hover{background:var(--card-2);color:var(--text)}
+
+/* 开关 */
+.switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none;font-size:13px;font-weight:600}
+.switch input{position:absolute;opacity:0;width:0;height:0}
+.slider{
+  width:40px;height:23px;border-radius:999px;background:var(--line);
+  position:relative;transition:background .18s;flex:none;
+}
+.slider::after{
+  content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;
+  background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.24);transition:transform .18s;
+}
+.switch input:checked + .slider{background:var(--accent)}
+.switch input:checked + .slider::after{transform:translateX(17px)}
+.switch.sm .slider{width:34px;height:20px}
+.switch.sm .slider::after{width:14px;height:14px}
+.switch.sm input:checked + .slider::after{transform:translateX(14px)}
+.check{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;white-space:nowrap}
+.check input{accent-color:var(--accent)}
+
+/* chips */
+.chips{display:flex;flex-wrap:wrap;gap:7px;align-items:center;min-height:38px;padding:4px 0}
+.chip{
+  display:inline-flex;align-items:center;gap:4px;
+  background:var(--accent-soft);color:var(--accent-2);
+  border:1px solid transparent;border-radius:999px;
+  padding:4px 6px 4px 11px;font-size:12.5px;font-weight:600;
+  max-width:100%;
+}
+.chip .chip-x{
+  appearance:none;border:none;background:transparent;color:inherit;
+  cursor:pointer;font-size:14px;line-height:1;padding:2px 4px;border-radius:50%;
+  opacity:.65;
+}
+.chip .chip-x:hover{opacity:1;background:rgba(79,110,247,.16)}
+.chip.target{background:var(--ok-soft);color:var(--ok)}
+.chip.target .chip-x:hover{background:rgba(22,163,74,.14)}
+.chip .chip-label{font-weight:600}
+.chip-input{flex:1;min-width:150px;border:none;outline:none;background:transparent;color:var(--text);font-size:13px;padding:6px 2px;font-family:inherit}
+.chip-input::placeholder{color:var(--muted);opacity:.8}
+.target-kind{width:auto;flex:none;font-size:12.5px;padding:6px 28px 6px 9px;border-radius:999px}
+
+/* 监控组 */
+.section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin:26px 2px 12px;flex-wrap:wrap}
+.groups{display:flex;flex-direction:column;gap:14px}
+.group-card{padding:0;overflow:hidden}
+.group-card.off{opacity:.62}
+.group-head{display:flex;align-items:center;gap:10px;padding:14px 16px;flex-wrap:wrap}
+.group-name{flex:1;min-width:150px;font-size:15px;font-weight:700;border-color:transparent;background:transparent;padding:6px 8px}
+.group-name:hover,.group-name:focus{border-color:var(--line);background:var(--card-2)}
+.group-summary{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.group-body{padding:2px 18px 18px;border-top:1px solid var(--line)}
+.field-block{padding-top:16px}
+.field-block + .field-block{border-top:1px dashed var(--line);margin-top:14px}
+.silent-row{display:flex;align-items:flex-start;gap:11px;margin-top:14px;padding:12px 13px;border:1px solid var(--line);border-radius:12px;background:var(--card-2)}
+.silent-row .switch{margin-top:1px}
+.silent-row b{font-size:12.5px}
+.silent-row .hint{margin:2px 0 0}
+.rules-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:20px;padding-top:16px;border-top:1px dashed var(--line)}
+.rules{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.rule{background:var(--card-2);border:1px solid var(--line);border-radius:13px;padding:12px 13px}
+.rule-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rule-name{flex:1;min-width:130px;font-weight:600;background:var(--card)}
+.rule-grid{display:grid;grid-template-columns:1fr 1.35fr 100px 100px;gap:10px;margin-top:11px}
+.rule-grid .field-label{font-size:11.5px;font-weight:500;color:var(--muted)}
+.rule-foot{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.tester{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.tester-actions{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
+.test-result.ok{color:var(--ok);font-weight:600}
+.test-result.warn{color:var(--warn);font-weight:600}
+.test-result.err{color:var(--danger);font-weight:600}
+.rule-empty{color:var(--muted);font-size:12.5px;padding:12px;border:1px dashed var(--line);border-radius:11px;text-align:center}
+.group-foot{display:flex;justify-content:flex-start;margin-top:11px}
+
+/* 提醒 & 空状态 */
+.warnbar{
+  background:var(--warn-soft);border:1px solid rgba(180,83,9,.22);
+  color:var(--warn);border-radius:14px;padding:12px 16px;margin-bottom:16px;font-size:12.5px;
+}
+.warnbar .warn-title{font-weight:700;margin-bottom:4px}
+.warnbar ul{margin:0;padding-left:18px}
+.warnbar li{margin:2px 0}
+.empty{
+  border:1.5px dashed var(--line);border-radius:var(--radius);
+  padding:38px 20px;text-align:center;color:var(--muted);background:var(--card);
+}
+.empty .empty-icon{font-size:30px;margin-bottom:8px;line-height:1}
+.empty h3{margin:0 0 4px;color:var(--text);font-size:15px}
+.empty-actions{display:flex;justify-content:center;gap:10px;margin-top:16px;flex-wrap:wrap}
+
+/* 运行状态 */
+.runtime{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line);font-size:12.5px;color:var(--muted)}
+.runtime-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.runtime-line .sep{opacity:.45}
+.runtime-hit{margin-top:6px}
+.runtime-hit.muted{opacity:.72}
+
+/* 保存栏 */
+.savebar{
+  position:fixed;left:0;right:0;bottom:0;z-index:20;
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  max-width:1020px;margin:0 auto;padding:12px 18px;
+  background:color-mix(in srgb, var(--card) 88%, transparent);
+  border:1px solid var(--line);border-bottom:none;
+  border-radius:16px 16px 0 0;
+  box-shadow:0 -12px 30px rgba(15,23,42,.10);
+  backdrop-filter:blur(14px);
+}
+@media (prefers-color-scheme: dark){
+  .savebar{background:rgba(23,26,34,.9);box-shadow:0 -12px 30px rgba(0,0,0,.45)}
+}
+
+/* toast */
+.toast{
+  position:fixed;left:50%;bottom:86px;transform:translate(-50%,14px);
+  background:#111827;color:#fff;padding:10px 16px;border-radius:11px;
+  font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s, transform .2s;
+  z-index:50;max-width:88vw;text-align:center;box-shadow:0 12px 28px rgba(0,0,0,.26);
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.err{background:var(--danger)}
+.toast.ok{background:var(--ok)}
+.hidden{display:none !important}
+
+@media (max-width:760px){
+  .app{padding:18px 12px 104px}
+  .grid2{grid-template-columns:1fr}
+  .rule-grid{grid-template-columns:1fr 1fr}
+  .rule-grid .field:nth-child(2){grid-column:1 / -1}
+  .group-summary{width:100%;order:5}
+  .topbar{align-items:center}
+  .top-actions{width:100%;justify-content:space-between}
+  .savebar{border-radius:0;padding:10px 12px}
+  .card{padding:16px}
+}
+@media (max-width:460px){
+  .rule-grid{grid-template-columns:1fr}
+  .rule-grid .field:nth-child(2){grid-column:auto}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">卡</div>
+      <div>
+        <h1>卡片监控</h1>
+        <p class="sub">按监控组检查群卡片，命中规则后原样转发</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="statusBar" class="status">正在连接…</span>
+      <button type="button" id="btnSave" class="btn primary" disabled>保存配置</button>
+    </div>
+  </header>
+
+  <div id="warnBar" class="warnbar hidden"></div>
+
+  <section class="card global">
+    <div class="row-between">
+      <div>
+        <h2>全局设置</h2>
+        <p class="hint">关闭总开关后所有监控与静默都会停止；保存后立即生效，无需重启。</p>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="enableSwitch">
+        <span class="slider"></span>
+        <span>总开关</span>
+      </label>
+    </div>
+    <div class="field" style="max-width:280px;margin-top:18px">
+      <span class="field-label">去重窗口（秒）</span>
+      <input type="number" class="input" id="dedupeInput" min="0" step="1">
+      <p class="hint">同一监控组内，内容相同的卡片在该时间内只转发一次；0 表示不去重。</p>
+    </div>
+    <div class="runtime" id="runtimeBox"></div>
+  </section>
+
+  <div class="section-head">
+    <div>
+      <h2>监控组</h2>
+      <p class="hint">每组独立配置：群号 + 规则 + 转发目标；可在组内开启「屏蔽本组群消息」。</p>
+    </div>
+    <button type="button" id="btnAddGroup" class="btn">+ 新建监控组</button>
+  </div>
+
+  <main id="groups" class="groups"></main>
+
+  <section id="emptyState" class="empty hidden">
+    <div class="empty-icon">◫</div>
+    <h3>还没有监控组</h3>
+    <p class="hint">新建一组，填入群号，再添加一条匹配规则即可开始监控。</p>
+    <div class="empty-actions">
+      <button type="button" id="emptyAdd" class="btn primary">新建监控组</button>
+      <button type="button" id="emptyTemplate" class="btn">用「蜜薯价格」模板创建</button>
+    </div>
+  </section>
+
+  <footer class="savebar">
+    <span id="dirtyHint" class="hint">正在加载配置…</span>
+    <button type="button" id="btnSave2" class="btn primary" disabled>保存配置</button>
+  </footer>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var bridge = window.AstrBotPluginView || window.AstrBotPluginPage || window.bridge || null;
+  var PLUGIN = 'astrbot_plugin_card_monitor';
+  var BASE = '/api/v1/plugins/extensions/' + encodeURIComponent(PLUGIN) + '/';
+  var state = {
+    config: { version: 2, enable: true, blocked_groups: [], dedupe_seconds: 600, groups: [] },
+    defaults: null,
+    runtime: null
+  };
+  var dirty = false;
+  var saving = false;
+  var confirmUntil = {};
+  var collapsed = {};
+  var targetKinds = {};
+  var readyPromise = null;
+
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function esc(v) {
+    return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function uid() {
+    return Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
+  }
+
+  function toast(msg, kind) {
+    var el = $('#toast');
+    el.textContent = msg;
+    el.className = 'toast show' + (kind ? ' ' + kind : '');
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(function () { el.className = 'toast'; }, 3200);
+  }
+
+  function setStatus(text, kind) {
+    var el = $('#statusBar');
+    el.textContent = text;
+    el.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  function markDirty() {
+    dirty = true;
+    updateDirtyUi();
+  }
+
+  function updateDirtyUi() {
+    var disabled = saving || !dirty;
+    $('#btnSave').disabled = disabled;
+    $('#btnSave2').disabled = disabled;
+    var hint = $('#dirtyHint');
+    hint.textContent = saving ? '正在保存…' : (dirty ? '有未保存的修改' : '配置已保存');
+    hint.className = 'hint' + (dirty && !saving ? ' dirty' : '');
+  }
+
+  // ------------------------------------------------------------------
+  // 接口调用：bridge 优先，失败自动回落同源 HTTP
+  // ------------------------------------------------------------------
+  function readyBridge() {
+    if (!bridge || typeof bridge.ready !== 'function') {
+      return Promise.reject(new Error('bridge 不可用'));
+    }
+    if (!readyPromise) {
+      readyPromise = new Promise(function (resolve, reject) {
+        var timer = setTimeout(function () { reject(new Error('bridge.ready 超时')); }, 8000);
+        Promise.resolve(bridge.ready()).then(
+          function (v) { clearTimeout(timer); resolve(v); },
+          function (e) { clearTimeout(timer); reject(e); }
+        );
+      });
+    }
+    return readyPromise;
+  }
+
+  function unwrap(res) {
+    if (res && res.status === 'error') throw new Error(res.message || '请求失败');
+    if (res && res.status !== undefined && Object.prototype.hasOwnProperty.call(res, 'data')) {
+      return res.data;
+    }
+    return res;
+  }
+
+  function token() {
+    try { return localStorage.getItem('token') || ''; } catch (e) { return ''; }
+  }
+
+  function httpCall(endpoint, body) {
+    var opt = body === undefined
+      ? { headers: { 'Accept': 'application/json', 'Authorization': 'Bearer ' + token() } }
+      : {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + token()
+          },
+          body: JSON.stringify(body || {})
+        };
+    return fetch(BASE + endpoint, opt).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (j && j.status === 'error') throw new Error(j.message || '请求失败');
+        if (!r.ok) throw new Error((j && j.message) || ('HTTP ' + r.status));
+        return (j && j.status !== undefined && j.data !== undefined) ? j.data : j;
+      });
+    });
+  }
+
+  function call(endpoint, body) {
+    if (!bridge || typeof bridge.ready !== 'function') return httpCall(endpoint, body);
+    return readyBridge().then(function () {
+      return body === undefined ? bridge.apiGet(endpoint) : bridge.apiPost(endpoint, body);
+    }).then(unwrap).catch(function (err) {
+      // bridge 注入失败 / SDK 版本差异时回落同源请求；保存接口重复提交同一份配置是安全的
+      return httpCall(endpoint, body).catch(function () { throw err; });
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // 数据工具
+  // ------------------------------------------------------------------
+  function normalizeClient(cfg) {
+    cfg = cfg && typeof cfg === 'object' ? cfg : {};
+    var groups = (Array.isArray(cfg.groups) ? cfg.groups : []).map(function (g, i) {
+      g = g && typeof g === 'object' ? g : {};
+      var rules = (Array.isArray(g.rules) ? g.rules : []).map(function (r, j) {
+        r = r && typeof r === 'object' ? r : {};
+        var min = (r.min === null || r.min === undefined || r.min === '') ? null : Number(r.min);
+        var max = (r.max === null || r.max === undefined || r.max === '') ? null : Number(r.max);
+        return {
+          id: r.id || uid(),
+          name: r.name || ('规则 ' + (j + 1)),
+          keyword: r.keyword || '',
+          pattern: r.pattern || '',
+          min: isNaN(min) ? null : min,
+          max: isNaN(max) ? null : max,
+          enabled: r.enabled !== false
+        };
+      });
+      return {
+        id: g.id || uid(),
+        name: g.name || ('监控组 ' + (i + 1)),
+        enabled: g.enabled !== false,
+        silent: g.silent === true,
+        group_ids: Array.isArray(g.group_ids) ? g.group_ids.map(String) : [],
+        targets: Array.isArray(g.targets) ? g.targets.map(String) : [],
+        rules: rules
+      };
+    });
+    return {
+      version: cfg.version || 2,
+      enable: cfg.enable !== false,
+      blocked_groups: Array.isArray(cfg.blocked_groups) ? cfg.blocked_groups.map(String) : [],
+      dedupe_seconds: (cfg.dedupe_seconds === null || cfg.dedupe_seconds === undefined)
+        ? 600 : Number(cfg.dedupe_seconds),
+      groups: groups
+    };
+  }
+
+  function findGroup(gid) {
+    if (!gid) return null;
+    for (var i = 0; i < state.config.groups.length; i++) {
+      if (state.config.groups[i].id === gid) return state.config.groups[i];
+    }
+    return null;
+  }
+
+  function findRule(group, rid) {
+    if (!group || !rid) return null;
+    for (var i = 0; i < group.rules.length; i++) {
+      if (group.rules[i].id === rid) return group.rules[i];
+    }
+    return null;
+  }
+
+  function newRule(template) {
+    return {
+      id: uid(),
+      name: template ? '蜜薯价格' : '新规则',
+      keyword: template ? '蜜薯价格' : '',
+      pattern: template ? '蜜薯价格\\s*([\\d,]+)\\s*枚' : '',
+      min: template ? 400 : null,
+      max: null,
+      enabled: true
+    };
+  }
+
+  // ------------------------------------------------------------------
+  // 渲染
+  // ------------------------------------------------------------------
+  function render() {
+    $('#enableSwitch').checked = !!state.config.enable;
+    $('#dedupeInput').value = state.config.dedupe_seconds;
+    renderGroups();
+    renderRuntime();
+    renderWarnings();
+    updateDirtyUi();
+  }
+
+  function targetLabel(t) {
+    var parts = String(t).split(':');
+    return (parts[0] === 'group' ? '群' : '好友') + ' ' + (parts[1] || '');
+  }
+
+  function groupChips(g) {
+    return g.group_ids.map(function (v) {
+      return '<span class="chip">' + esc(v) +
+        '<button type="button" class="chip-x" data-act="del-group-id" data-g="' + esc(g.id) +
+        '" data-value="' + esc(v) + '">×</button></span>';
+    }).join('');
+  }
+
+  function targetChips(g) {
+    return g.targets.map(function (t) {
+      return '<span class="chip target"><span class="chip-label">' + esc(targetLabel(t)) + '</span>' +
+        '<button type="button" class="chip-x" data-act="del-target" data-g="' + esc(g.id) +
+        '" data-value="' + esc(t) + '">×</button></span>';
+    }).join('');
+  }
+
+  function targetSelect(g) {
+    var kind = targetKinds[g.id] || 'private';
+    return '<select class="input target-kind" data-target-kind="' + esc(g.id) + '">' +
+      '<option value="private"' + (kind === 'private' ? ' selected' : '') + '>好友私聊</option>' +
+      '<option value="group"' + (kind === 'group' ? ' selected' : '') + '>群聊</option>' +
+      '</select>';
+  }
+
+  function fieldHtml(g, r, field, label, type, placeholder) {
+    var value = r[field];
+    if (value === null || value === undefined) value = '';
+    return '<label class="field"><span class="field-label">' + esc(label) + '</span>' +
+      '<input class="input' + (field === 'pattern' ? ' mono' : '') + '" type="' + type + '"' +
+      ' data-g="' + esc(g.id) + '" data-r="' + esc(r.id) + '" data-field="' + field + '"' +
+      ' value="' + esc(value) + '" placeholder="' + esc(placeholder) + '"></label>';
+  }
+
+  function ruleHtml(g, r) {
+    return '<div class="rule" data-g="' + esc(g.id) + '" data-r="' + esc(r.id) + '">' +
+      '<div class="rule-head">' +
+        '<input class="input rule-name" data-g="' + esc(g.id) + '" data-r="' + esc(r.id) +
+        '" data-field="name" value="' + esc(r.name) + '" placeholder="规则名">' +
+        '<label class="check"><input type="checkbox" data-g="' + esc(g.id) + '" data-r="' + esc(r.id) +
+        '" data-field="enabled"' + (r.enabled ? ' checked' : '') + '><span>启用</span></label>' +
+        '<button type="button" class="btn xs danger-ghost" data-act="del-rule" data-g="' + esc(g.id) +
+        '" data-r="' + esc(r.id) + '">删除</button>' +
+      '</div>' +
+      '<div class="rule-grid">' +
+        fieldHtml(g, r, 'keyword', '关键词（可空）', 'text', '例如 蜜薯价格') +
+        fieldHtml(g, r, 'pattern', '正则表达式（第 1 个捕获组为数值）', 'text', '例如 蜜薯价格\\s*([\\d,]+)\\s*枚') +
+        fieldHtml(g, r, 'min', '最低值（含）', 'number', '不限') +
+        fieldHtml(g, r, 'max', '最高值（含）', 'number', '不限') +
+      '</div>' +
+      '<div class="rule-foot">' +
+        '<button type="button" class="btn xs ghost" data-act="toggle-test" data-g="' + esc(g.id) +
+        '" data-r="' + esc(r.id) + '">测试规则</button>' +
+        '<span class="hint">用一条真实卡片文字验证是否命中</span>' +
+      '</div>' +
+      '<div class="tester hidden">' +
+        '<textarea class="input tester-text" rows="3" placeholder="粘贴卡片文字，例如：薯来宝，数来宝！今日蜜薯价格174枚福气币！"></textarea>' +
+        '<div class="tester-actions">' +
+          '<button type="button" class="btn xs primary" data-act="run-test" data-g="' + esc(g.id) +
+          '" data-r="' + esc(r.id) + '">测试</button>' +
+          '<span class="test-result hint"></span>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function groupHtml(g) {
+    var isCollapsed = !!collapsed[g.id];
+    var summary = g.group_ids.length + ' 个群 · ' + g.rules.length + ' 条规则 · ' + g.targets.length + ' 个目标' +
+      (g.silent ? ' · 静默' : '');
+    var body = '';
+    if (!isCollapsed) {
+      body = '<div class="group-body">' +
+        '<div class="field-block">' +
+          '<span class="field-label">监控群号<span class="hint-inline">这些群里的卡片会按本组规则检查</span></span>' +
+          '<div class="chips" data-chip-wrap="groups" data-g="' + esc(g.id) + '">' +
+            groupChips(g) +
+            '<input type="text" class="chip-input" data-chip-input="groups" data-g="' + esc(g.id) +
+            '" placeholder="输入群号后回车，可一次粘贴多个">' +
+          '</div>' +
+        '</div>' +
+        '<div class="silent-row">' +
+          '<label class="switch sm"><input type="checkbox" data-g="' + esc(g.id) + '" data-field="silent"' +
+            (g.silent ? ' checked' : '') + '><span class="slider"></span></label>' +
+          '<div><b>屏蔽本组群消息</b>' +
+            '<p class="hint">开启后，本组内所有群里的任何消息都不会触发回复、指令或 AI，只保留卡片监控与转发。</p></div>' +
+        '</div>' +
+        '<div class="field-block">' +
+          '<span class="field-label">转发目标<span class="hint-inline">命中后把卡片原样发到这些会话</span></span>' +
+          '<div class="chips" data-chip-wrap="targets" data-g="' + esc(g.id) + '">' +
+            targetChips(g) +
+            '<input type="text" class="chip-input" data-chip-input="targets" data-g="' + esc(g.id) +
+            '" placeholder="输入 QQ / 群号后回车">' +
+            targetSelect(g) +
+          '</div>' +
+        '</div>' +
+        '<div class="rules-head">' +
+          '<span class="field-label">监控规则</span>' +
+          '<button type="button" class="btn xs" data-act="add-rule" data-g="' + esc(g.id) + '">+ 添加规则</button>' +
+        '</div>' +
+        '<div class="rules">' +
+          (g.rules.length ? g.rules.map(function (r) { return ruleHtml(g, r); }).join('')
+            : '<div class="rule-empty">还没有规则，点右上角「添加规则」新增一条。</div>') +
+        '</div>' +
+        '<div class="group-foot">' +
+          '<button type="button" class="btn xs ghost" data-act="add-rule" data-g="' + esc(g.id) + '">+ 添加规则</button>' +
+        '</div>' +
+      '</div>';
+    }
+    return '<section class="card group-card' + (g.enabled ? '' : ' off') + '" data-group-card="' + esc(g.id) + '">' +
+      '<div class="group-head">' +
+        '<button type="button" class="icon-btn" data-act="collapse" data-g="' + esc(g.id) + '" title="展开 / 收起">' +
+          (isCollapsed ? '▸' : '▾') + '</button>' +
+        '<input class="input group-name" data-g="' + esc(g.id) + '" data-field="name" value="' +
+          esc(g.name) + '" placeholder="监控组名称">' +
+        '<span class="group-summary">' + esc(summary) + '</span>' +
+        '<label class="switch sm"><input type="checkbox" data-g="' + esc(g.id) + '" data-field="enabled"' +
+          (g.enabled ? ' checked' : '') + '><span class="slider"></span></label>' +
+        '<button type="button" class="btn xs ghost" data-act="dup-group" data-g="' + esc(g.id) + '">复制</button>' +
+        '<button type="button" class="btn xs danger-ghost" data-act="del-group" data-g="' + esc(g.id) + '">删除</button>' +
+      '</div>' + body + '</section>';
+  }
+
+  function renderGroups() {
+    var host = $('#groups');
+    if (!state.config.groups.length) {
+      host.innerHTML = '';
+      $('#emptyState').classList.remove('hidden');
+      return;
+    }
+    $('#emptyState').classList.add('hidden');
+    host.innerHTML = state.config.groups.map(groupHtml).join('');
+  }
+
+  function renderWarnings() {
+    var bar = $('#warnBar');
+    var warnings = (state.runtime && state.runtime.warnings) || [];
+    if (!warnings.length) {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    bar.innerHTML = '<div class="warn-title">配置提醒</div><ul>' +
+      warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul>';
+    bar.classList.remove('hidden');
+  }
+
+  function renderRuntime() {
+    var rt = state.runtime;
+    var box = $('#runtimeBox');
+    if (!rt) { box.innerHTML = ''; return; }
+    var parts = [
+      rt.enabled ? '监控运行中' : '总开关已关闭',
+      '生效监控组 ' + rt.active_groups + ' 个',
+      '规则 ' + rt.rules + ' 条',
+      '静默群 ' + rt.blocked_groups + ' 个'
+    ];
+    var html = '<div class="runtime-line">' + parts.map(function (p) {
+      return '<span>' + esc(p) + '</span>';
+    }).join('<span class="sep">·</span>') + '</div>';
+    if (rt.last_hit) {
+      html += '<div class="runtime-hit">最近命中：' + esc(rt.last_hit.time) + ' · 群 ' +
+        esc(rt.last_hit.group_id) + ' · ' + esc(rt.last_hit.monitor_group) + ' / ' +
+        esc(rt.last_hit.rule) + ' = ' + esc(rt.last_hit.value) + '</div>';
+    } else {
+      html += '<div class="runtime-hit muted">暂无命中记录</div>';
+    }
+    box.innerHTML = html;
+  }
+
+  // ------------------------------------------------------------------
+  // 加载 / 保存
+  // ------------------------------------------------------------------
+  function load() {
+    setStatus('正在加载配置…');
+    call('config').then(function (res) {
+      if (res && res.config) {
+        state.config = normalizeClient(res.config);
+        state.defaults = res.defaults || null;
+        state.runtime = res.runtime || null;
+      } else {
+        state.config = normalizeClient(res || {});
+      }
+      dirty = false;
+      render();
+      setStatus('已连接');
+    }).catch(function (err) {
+      setStatus('加载失败：' + err.message, 'err');
+      toast('加载配置失败：' + err.message, 'err');
+      render();
+    });
+  }
+
+  function save() {
+    if (!dirty || saving) {
+      if (!dirty) toast('没有需要保存的修改');
+      return;
+    }
+    saving = true;
+    updateDirtyUi();
+    setStatus('正在保存…');
+    call('config', { config: state.config }).then(function (res) {
+      if (res && res.config) state.config = normalizeClient(res.config);
+      if (res && res.runtime) state.runtime = res.runtime;
+      dirty = false;
+      saving = false;
+      render();
+      setStatus('已保存');
+      toast('已保存，监控立即生效', 'ok');
+    }).catch(function (err) {
+      saving = false;
+      updateDirtyUi();
+      setStatus('保存失败', 'err');
+      toast('保存失败：' + err.message, 'err');
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // 交互
+  // ------------------------------------------------------------------
+  function focusChip(kind, gid) {
+    var sel = '.chip-input[data-chip-input="' + kind + '"]';
+    if (gid) sel += '[data-g="' + gid + '"]';
+    var el = $(sel);
+    if (el) el.focus();
+  }
+
+  function focusRule(gid, rid) {
+    var el = $('.rule[data-g="' + gid + '"][data-r="' + rid + '"] [data-field="name"]');
+    if (el) { el.focus(); el.select(); }
+  }
+
+  function addMany(arr, raw) {
+    var parts = String(raw).split(/[^0-9]+/).filter(Boolean);
+    if (!parts.length) {
+      toast('请输入数字', 'err');
+      return false;
+    }
+    var added = 0;
+    parts.forEach(function (p) {
+      if (arr.indexOf(p) < 0) { arr.push(p); added += 1; }
+    });
+    if (!added) { toast('这些号码已经在列表里了'); return false; }
+    return true;
+  }
+
+  function addTargets(g, raw) {
+    var kind = targetKinds[g.id] || 'private';
+    var parts = String(raw).split(/[^0-9]+/).filter(Boolean);
+    if (!parts.length) {
+      toast('请输入数字 QQ 或群号', 'err');
+      return false;
+    }
+    var added = 0;
+    parts.forEach(function (p) {
+      var target = kind + ':' + p;
+      if (g.targets.indexOf(target) < 0) { g.targets.push(target); added += 1; }
+    });
+    if (!added) { toast('这些目标已经在列表里了'); return false; }
+    return true;
+  }
+
+  function commitChip(input) {
+    var raw = String(input.value || '').trim();
+    if (!raw) return;
+    var kind = input.getAttribute('data-chip-input');
+    var gid = input.getAttribute('data-g');
+    var added = false;
+    if (kind === 'groups') {
+      var group = findGroup(gid);
+      if (group) added = addMany(group.group_ids, raw);
+    } else if (kind === 'targets') {
+      var group2 = findGroup(gid);
+      if (group2) added = addTargets(group2, raw);
+    }
+    if (!added) return;
+    markDirty();
+    render();
+    setTimeout(function () { focusChip(kind, gid); }, 30);
+  }
+
+  function confirmDelete(key) {
+    var now = Date.now();
+    if (confirmUntil[key] && now < confirmUntil[key]) {
+      delete confirmUntil[key];
+      return true;
+    }
+    confirmUntil[key] = now + 4000;
+    toast('再点一次确认删除');
+    return false;
+  }
+
+  function addGroup(useTemplate) {
+    var group = {
+      id: uid(),
+      name: useTemplate ? '蜜薯价格监控' : ('监控组 ' + (state.config.groups.length + 1)),
+      enabled: true,
+      silent: false,
+      group_ids: [],
+      rules: [],
+      targets: []
+    };
+    if (useTemplate) group.rules.push(newRule(true));
+    state.config.groups.push(group);
+    markDirty();
+    render();
+    setTimeout(function () {
+      var card = $('[data-group-card="' + group.id + '"]');
+      if (!card) return;
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      var input = $('[data-field="name"]', card);
+      if (input) { input.focus(); input.select(); }
+    }, 30);
+  }
+
+  function duplicateGroup(group) {
+    var copy = JSON.parse(JSON.stringify(group));
+    copy.id = uid();
+    copy.name = group.name + ' 副本';
+    copy.rules.forEach(function (r) { r.id = uid(); });
+    var index = state.config.groups.indexOf(group);
+    state.config.groups.splice(index + 1, 0, copy);
+    markDirty();
+    render();
+    toast('已复制监控组');
+  }
+
+  function runTest(btn) {
+    var ruleEl = btn.closest('.rule');
+    if (!ruleEl) return;
+    var group = findGroup(ruleEl.getAttribute('data-g'));
+    var rule = findRule(group, ruleEl.getAttribute('data-r'));
+    if (!rule) return;
+    var textEl = $('.tester-text', ruleEl);
+    var resultEl = $('.test-result', ruleEl);
+    var text = String(textEl.value || '').trim();
+    if (!text) {
+      resultEl.textContent = '请先粘贴一条消息文本';
+      resultEl.className = 'test-result warn';
+      return;
+    }
+    resultEl.textContent = '测试中…';
+    resultEl.className = 'test-result hint';
+    call('test', {
+      text: text,
+      rule: { name: rule.name, keyword: rule.keyword, pattern: rule.pattern, min: rule.min, max: rule.max }
+    }).then(function (res) {
+      var matched = !!(res && res.matched);
+      var msg = (res && res.reason) || (matched ? '命中' : '未命中');
+      if (res && res.value !== null && res.value !== undefined) msg += '（数值 ' + res.value + '）';
+      resultEl.textContent = msg;
+      resultEl.className = 'test-result ' + (matched ? 'ok' : 'warn');
+    }).catch(function (err) {
+      resultEl.textContent = '测试失败：' + err.message;
+      resultEl.className = 'test-result err';
+    });
+  }
+
+  function onFieldChange(e) {
+    var t = e.target;
+    if (!t || !t.getAttribute) return;
+    var field = t.getAttribute('data-field');
+    if (!field) return;
+    var group = findGroup(t.getAttribute('data-g'));
+    if (!group) return;
+    var rid = t.getAttribute('data-r');
+    if (rid) {
+      var rule = findRule(group, rid);
+      if (!rule) return;
+      if (field === 'enabled') rule.enabled = t.checked;
+      else if (field === 'min' || field === 'max') rule[field] = t.value === '' ? null : Number(t.value);
+      else rule[field] = t.value;
+    } else {
+      if (field === 'enabled' || field === 'silent') group[field] = t.checked;
+      else group[field] = t.value;
+    }
+    markDirty();
+  }
+
+  function handleClick(e) {
+    var btn = e.target.closest ? e.target.closest('[data-act]') : null;
+    if (!btn) return;
+    var act = btn.getAttribute('data-act');
+    var gid = btn.getAttribute('data-g');
+    var rid = btn.getAttribute('data-r');
+    var group = findGroup(gid);
+
+    if (!group) return;
+
+    if (act === 'del-group-id') {
+      var gidValue = btn.getAttribute('data-value');
+      group.group_ids = group.group_ids.filter(function (v) { return v !== gidValue; });
+      markDirty();
+      render();
+      setTimeout(function () { focusChip('groups', group.id); }, 30);
+    } else if (act === 'del-target') {
+      var target = btn.getAttribute('data-value');
+      group.targets = group.targets.filter(function (v) { return v !== target; });
+      markDirty();
+      render();
+      setTimeout(function () { focusChip('targets', group.id); }, 30);
+    } else if (act === 'add-rule') {
+      var rule = newRule(false);
+      group.rules.push(rule);
+      markDirty();
+      render();
+      setTimeout(function () {
+        var el = $('.rule[data-g="' + group.id + '"][data-r="' + rule.id + '"]');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        focusRule(group.id, rule.id);
+      }, 30);
+    } else if (act === 'del-rule') {
+      if (!confirmDelete('rule:' + gid + ':' + rid)) return;
+      group.rules = group.rules.filter(function (r) { return r.id !== rid; });
+      markDirty();
+      render();
+    } else if (act === 'toggle-test') {
+      var ruleEl = btn.closest('.rule');
+      var tester = $('.tester', ruleEl);
+      tester.classList.toggle('hidden');
+      if (!tester.classList.contains('hidden')) {
+        var area = $('.tester-text', tester);
+        if (area) area.focus();
+      }
+    } else if (act === 'run-test') {
+      runTest(btn);
+    } else if (act === 'collapse') {
+      collapsed[gid] = !collapsed[gid];
+      render();
+    } else if (act === 'dup-group') {
+      duplicateGroup(group);
+    } else if (act === 'del-group') {
+      if (!confirmDelete('group:' + gid)) return;
+      var index = state.config.groups.indexOf(group);
+      if (index >= 0) state.config.groups.splice(index, 1);
+      markDirty();
+      render();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 启动
+  // ------------------------------------------------------------------
+  function boot() {
+    // 1. 先绑定事件，bridge.ready 卡住也不影响按钮
+    $('#btnAddGroup').addEventListener('click', function () { addGroup(false); });
+    $('#emptyAdd').addEventListener('click', function () { addGroup(false); });
+    $('#emptyTemplate').addEventListener('click', function () { addGroup(true); });
+    $('#btnSave').addEventListener('click', save);
+    $('#btnSave2').addEventListener('click', save);
+    $('#enableSwitch').addEventListener('change', function (e) {
+      state.config.enable = !!e.target.checked;
+      markDirty();
+    });
+    $('#dedupeInput').addEventListener('input', function (e) {
+      var v = parseInt(e.target.value, 10);
+      state.config.dedupe_seconds = isNaN(v) ? 0 : Math.max(0, v);
+      markDirty();
+    });
+
+    document.addEventListener('click', handleClick);
+    document.addEventListener('input', onFieldChange);
+    document.addEventListener('change', onFieldChange);
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      if (t && t.getAttribute && t.getAttribute('data-target-kind')) {
+        targetKinds[t.getAttribute('data-target-kind')] = t.value;
+      }
+    });
+    document.addEventListener('keydown', function (e) {
+      var t = e.target;
+      if (!t || !t.classList || !t.classList.contains('chip-input')) return;
+      if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
+        e.preventDefault();
+        commitChip(t);
+      }
+    });
+    document.addEventListener('focusout', function (e) {
+      var t = e.target;
+      if (t && t.classList && t.classList.contains('chip-input')) commitChip(t);
+    });
+
+    // 2. 再加载配置（bridge 8s 超时后自动走同源 HTTP）
+    load();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+</body>
+</html>

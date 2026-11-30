@@ -1,0 +1,134 @@
+# 卡片监控转发（astrbot_plugin_card_monitor）
+
+监控 QQ 群里的卡片消息，按「监控组」提取数值并按阈值原样转发到私聊或群。
+
+适用于 NapCat / OneBot v11（`aiocqhttp`）平台，例如「QQ 经典农场」的蜜薯价格卡片。
+
+## 示例
+
+![QQ 经典农场卡片示例](docs/example.png)
+
+卡片文字：`薯来宝，数来宝！今日蜜薯价格422枚福气币！`
+
+当规则配置为：
+
+- 关键词：`蜜薯价格`
+- 正则：`蜜薯价格\s*([\d,]+)\s*枚`
+- 最低值：`400`
+
+这条卡片会提取到数值 `422`，命中规则并转发到配置的目标。
+
+## 功能
+
+- **监控组**：一个监控组 = 一个或多个群号 + 多条规则 + 多个转发目标，可建多组
+- **规则**：关键词粗筛、正则提取数值（第 1 个捕获组）、最低值 / 最高值（闭区间）
+- **原样转发**：命中后转发原始 JSON 卡片；发送失败自动降级为文字摘要
+- **私聊兜底**：私聊目标会先发文字摘要，再发卡片，避免部分 QQ 客户端不显示 JSON 卡片
+- **去重**：同一监控组内，相同卡片在窗口期内只转发一次
+- **组内静默**：开启「屏蔽本组群消息」后，该组内所有群不会触发回复、指令或 AI，只保留卡片监控与转发
+- **WebUI 管理页**：可视化编辑监控组、规则、目标，并支持用真实文本测试规则
+- **旧配置迁移**：自动把旧版扁平配置迁移为「默认监控组」
+
+## 安装
+
+把插件目录放到 AstrBot 的插件目录：
+
+```bash
+cd /AstrBot/data/plugins
+git clone https://github.com/yoser-s/astrbot_plugin_card_monitor.git
+```
+
+重启 AstrBot。
+
+## 使用
+
+1. 打开 AstrBot WebUI
+2. 进入「插件管理」→「卡片监控转发」
+3. 打开页面「卡片监控」
+4. 新建或编辑监控组：
+   - 填群号（回车添加，可一次粘贴多个）
+   - 添加匹配规则
+   - 选择转发目标（好友私聊 / 群聊）
+   - 需要静默群消息时，打开「屏蔽本组群消息」
+5. 点「保存配置」，立即生效，无需重启
+
+页面里的「测试规则」可以直接粘贴一条真实卡片文字，确认能否命中以及提取到的数值。
+
+## 数据结构
+
+配置保存在：
+
+```text
+data/plugin_data/astrbot_plugin_card_monitor/monitor.json
+```
+
+示例：
+
+```json
+{
+  "version": 2,
+  "enable": true,
+  "blocked_groups": [],
+  "dedupe_seconds": 600,
+  "groups": [
+    {
+      "id": "default01",
+      "name": "蜜薯价格监控",
+      "enabled": true,
+      "silent": false,
+      "group_ids": ["123456789"],
+      "rules": [
+        {
+          "id": "rule0001",
+          "name": "蜜薯价格",
+          "keyword": "蜜薯价格",
+          "pattern": "蜜薯价格\\s*([\\d,]+)\\s*枚",
+          "min": 400,
+          "max": null,
+          "enabled": true
+        }
+      ],
+      "targets": ["private:123456789"]
+    }
+  ]
+}
+```
+
+### 字段说明
+
+| 字段 | 说明 |
+| --- | --- |
+| `enable` | 插件总开关 |
+| `blocked_groups` | 兼容旧版保留的全局静默群；新配置建议使用组内 `silent` |
+| `dedupe_seconds` | 去重窗口（秒），0 表示不去重 |
+| `groups[].silent` | 是否屏蔽本组所有群的消息（只保留卡片转发） |
+| `groups[].group_ids` | 该组监控的群号 |
+| `groups[].rules[].pattern` | 正则，第 1 个捕获组为数值；没有捕获组时取整个匹配 |
+| `groups[].rules[].min/max` | 数值阈值，闭区间，`null` 表示不限 |
+| `groups[].targets` | `private:QQ号` 或 `group:群号` |
+
+## 规则示例
+
+只匹配价格大于等于 400 的蜜薯卡片：
+
+```json
+{
+  "name": "蜜薯价格",
+  "keyword": "蜜薯价格",
+  "pattern": "蜜薯价格\\s*([\\d,]+)\\s*枚",
+  "min": 400,
+  "max": null,
+  "enabled": true
+}
+```
+
+## 注意事项
+
+- 仅支持 `aiocqhttp`（NapCat / OneBot v11）
+- 私聊目标会先收到文字摘要，再收到卡片；群聊目标只发卡片
+- 开启「屏蔽本组群消息」后，该群不会再触发 AstrBot 的 AI 回复或其它插件指令
+- 更新插件后建议重启 AstrBot；只改页面 HTML 时刷新 WebUI 即可
+
+## License
+
+MIT
