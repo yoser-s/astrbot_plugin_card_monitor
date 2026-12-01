@@ -310,10 +310,22 @@ textarea.input{resize:vertical;min-height:64px}
         <span>总开关</span>
       </label>
     </div>
-    <div class="field" style="max-width:280px;margin-top:18px">
-      <span class="field-label">去重窗口（秒）</span>
-      <input type="number" class="input" id="dedupeInput" min="0" step="1">
-      <p class="hint">同一监控组内，内容相同的卡片在该时间内只转发一次；0 表示不去重。</p>
+    <div class="grid2" style="grid-template-columns:minmax(0,280px) minmax(0,320px)">
+      <div class="field">
+        <span class="field-label">去重窗口（秒）</span>
+        <input type="number" class="input" id="dedupeInput" min="0" step="1">
+        <p class="hint">同一去重范围内，相同卡片在该时间内只转发一次；0 表示不去重。</p>
+      </div>
+      <div class="field">
+        <span class="field-label">去重范围</span>
+        <select class="input" id="dedupeScope">
+          <option value="sender">同一发送者 + 相同内容</option>
+          <option value="content">仅相同内容</option>
+          <option value="group">同一群 + 相同内容</option>
+          <option value="group_sender">同一群 + 同一发送者 + 相同内容</option>
+        </select>
+        <p class="hint">推荐「同一发送者 + 相同内容」：同一个人重复发同一张卡只转一次，不同人发的相同文字仍会分别转发。</p>
+      </div>
     </div>
     <div class="runtime" id="runtimeBox"></div>
   </section>
@@ -406,6 +418,7 @@ textarea.input{resize:vertical;min-height:64px}
       enable: true,
       blocked_groups: [],
       dedupe_seconds: 600,
+      dedupe_scope: 'sender',
       night: {
         enable: true,
         start: '02:00',
@@ -567,6 +580,7 @@ textarea.input{resize:vertical;min-height:64px}
       blocked_groups: Array.isArray(cfg.blocked_groups) ? cfg.blocked_groups.map(String) : [],
       dedupe_seconds: (cfg.dedupe_seconds === null || cfg.dedupe_seconds === undefined)
         ? 600 : Number(cfg.dedupe_seconds),
+      dedupe_scope: cfg.dedupe_scope || 'sender',
       night: normalizeNight(cfg.night),
       groups: groups
     };
@@ -619,6 +633,7 @@ textarea.input{resize:vertical;min-height:64px}
   function render() {
     $('#enableSwitch').checked = !!state.config.enable;
     $('#dedupeInput').value = state.config.dedupe_seconds;
+    $('#dedupeScope').value = state.config.dedupe_scope;
     renderNight();
     renderGroups();
     renderRuntime();
@@ -1150,6 +1165,10 @@ textarea.input{resize:vertical;min-height:64px}
     $('#dedupeInput').addEventListener('input', function (e) {
       var v = parseInt(e.target.value, 10);
       state.config.dedupe_seconds = isNaN(v) ? 0 : Math.max(0, v);
+      markDirty();
+    });
+    $('#dedupeScope').addEventListener('change', function (e) {
+      state.config.dedupe_scope = e.target.value;
       markDirty();
     });
     $('#nightEnable').addEventListener('change', function (e) {

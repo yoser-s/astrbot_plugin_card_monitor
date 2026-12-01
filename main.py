@@ -81,7 +81,7 @@ class RawJson(Json):
     PLUGIN_NAME,
     "yosers",
     "按监控组监控群卡片消息：一组可包含多个群、多条规则与多个转发目标",
-    "0.3.0",
+    "0.3.1",
 )
 class CardMonitorPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -142,6 +142,7 @@ class CardMonitorPlugin(Star):
             "enable": True,
             "blocked_groups": [],
             "dedupe_seconds": DEFAULT_DEDUPE,
+            "dedupe_scope": "sender",
             "night": {
                 "enable": True,
                 "start": DEFAULT_NIGHT_START,
@@ -260,6 +261,12 @@ class CardMonitorPlugin(Star):
             "blocked_groups": self._norm_ids(raw.get("blocked_groups", [])),
             "dedupe_seconds": max(
                 0, min(MAX_DEDUPE, _to_int(raw.get("dedupe_seconds", DEFAULT_DEDUPE), DEFAULT_DEDUPE))
+            ),
+            "dedupe_scope": (
+                str(raw.get("dedupe_scope") or "sender")
+                if str(raw.get("dedupe_scope") or "sender")
+                in {"content", "sender", "group", "group_sender"}
+                else "sender"
             ),
             "night": self._normalize_night(raw.get("night")),
             "groups": groups,
@@ -848,15 +855,14 @@ class CardMonitorPlugin(Star):
             )
             return
 
-        key = hashlib.md5(
-            (
-                monitor_group["id"]
-                + "|"
-                + group_id
-                + "|"
-                + json.dumps(payload, sort_keys=True, ensure_ascii=False)
-            ).encode("utf-8")
-        ).hexdigest()
+        key_parts = [monitor_group["id"]]
+        scope = self._data.get("dedupe_scope", "sender")
+        if scope in ("group", "group_sender"):
+            key_parts.append(group_id)
+        if scope in ("sender", "group_sender"):
+            key_parts.append(str(event.get_sender_id()))
+        key_parts.append(json.dumps(payload, sort_keys=True, ensure_ascii=False))
+        key = hashlib.md5("|".join(key_parts).encode("utf-8")).hexdigest()
         last = self._seen.get(key, 0)
         if self._data["dedupe_seconds"] > 0 and now - last < self._data["dedupe_seconds"]:
             logger.info(
