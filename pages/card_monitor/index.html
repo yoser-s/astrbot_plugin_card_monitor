@@ -96,6 +96,8 @@ h2{font-size:16px;margin:0}
 .hint{color:var(--muted);font-size:12px;margin:4px 0 0}
 .hint.dirty{color:var(--warn);font-weight:500}
 .grid2{display:grid;grid-template-columns:1fr 220px;gap:18px;margin-top:18px}
+.night-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:16px}
+.night-text-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
 .field{display:flex;flex-direction:column;gap:7px;min-width:0}
 .field-label{font-size:12.5px;font-weight:600;color:var(--text)}
 .field-label .hint-inline{font-weight:400;color:var(--muted);margin-left:6px;font-size:11.5px}
@@ -262,6 +264,7 @@ textarea.input{resize:vertical;min-height:64px}
 @media (max-width:760px){
   .app{padding:18px 12px 104px}
   .grid2{grid-template-columns:1fr}
+  .night-grid,.night-text-grid{grid-template-columns:1fr}
   .throttle-grid{grid-template-columns:1fr}
   .rule-grid{grid-template-columns:1fr 1fr}
   .rule-grid .field:nth-child(2){grid-column:1 / -1}
@@ -315,6 +318,53 @@ textarea.input{resize:vertical;min-height:64px}
     <div class="runtime" id="runtimeBox"></div>
   </section>
 
+  <section class="card night-card">
+    <div class="row-between">
+      <div>
+        <h2>夜间休眠</h2>
+        <p class="hint">休眠时段内暂停自动转发，监听群仍然保持屏蔽指令状态；开始和结束会向通知群各发一条消息。</p>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="nightEnable">
+        <span class="slider"></span>
+        <span>启用</span>
+      </label>
+    </div>
+    <div class="night-grid">
+      <div class="field">
+        <span class="field-label">开始时间</span>
+        <input type="time" class="input" id="nightStart">
+      </div>
+      <div class="field">
+        <span class="field-label">结束时间</span>
+        <input type="time" class="input" id="nightEnd">
+      </div>
+      <div class="field">
+        <span class="field-label">私聊目标</span>
+        <label class="check" style="margin-top:7px">
+          <input type="checkbox" id="nightPausePrivate">
+          <span>休眠时也暂停私聊转发</span>
+        </label>
+      </div>
+    </div>
+    <div class="field" style="margin-top:16px">
+      <span class="field-label">通知群号<span class="hint-inline">休眠开始 / 结束时向这些群发消息</span></span>
+      <div class="chips" id="nightChips">
+        <input type="text" class="chip-input" id="nightInput" data-chip-input="night" placeholder="输入群号后回车，可一次粘贴多个">
+      </div>
+    </div>
+    <div class="night-text-grid">
+      <div class="field">
+        <span class="field-label">开始通知文案</span>
+        <input type="text" class="input" id="nightStartText">
+      </div>
+      <div class="field">
+        <span class="field-label">结束通知文案</span>
+        <input type="text" class="input" id="nightEndText">
+      </div>
+    </div>
+  </section>
+
   <div class="section-head">
     <div>
       <h2>监控组</h2>
@@ -351,7 +401,22 @@ textarea.input{resize:vertical;min-height:64px}
   var PLUGIN = 'astrbot_plugin_card_monitor';
   var BASE = '/api/v1/plugins/extensions/' + encodeURIComponent(PLUGIN) + '/';
   var state = {
-    config: { version: 2, enable: true, blocked_groups: [], dedupe_seconds: 600, groups: [] },
+    config: {
+      version: 2,
+      enable: true,
+      blocked_groups: [],
+      dedupe_seconds: 600,
+      night: {
+        enable: true,
+        start: '02:00',
+        end: '07:00',
+        notify_groups: [],
+        pause_private: false,
+        start_text: '夜间休眠开始：02:00-07:00 暂停自动转发，群消息保持静默。',
+        end_text: '夜间休眠结束：已恢复自动转发。'
+      },
+      groups: []
+    },
     defaults: null,
     runtime: null
   };
@@ -502,7 +567,21 @@ textarea.input{resize:vertical;min-height:64px}
       blocked_groups: Array.isArray(cfg.blocked_groups) ? cfg.blocked_groups.map(String) : [],
       dedupe_seconds: (cfg.dedupe_seconds === null || cfg.dedupe_seconds === undefined)
         ? 600 : Number(cfg.dedupe_seconds),
+      night: normalizeNight(cfg.night),
       groups: groups
+    };
+  }
+
+  function normalizeNight(night) {
+    night = night && typeof night === 'object' ? night : {};
+    return {
+      enable: night.enable !== false,
+      start: night.start || '02:00',
+      end: night.end || '07:00',
+      notify_groups: Array.isArray(night.notify_groups) ? night.notify_groups.map(String) : [],
+      pause_private: night.pause_private === true,
+      start_text: night.start_text || '夜间休眠开始：02:00-07:00 暂停自动转发，群消息保持静默。',
+      end_text: night.end_text || '夜间休眠结束：已恢复自动转发。'
     };
   }
 
@@ -540,10 +619,31 @@ textarea.input{resize:vertical;min-height:64px}
   function render() {
     $('#enableSwitch').checked = !!state.config.enable;
     $('#dedupeInput').value = state.config.dedupe_seconds;
+    renderNight();
     renderGroups();
     renderRuntime();
     renderWarnings();
     updateDirtyUi();
+  }
+
+  function renderNight() {
+    var night = state.config.night;
+    $('#nightEnable').checked = !!night.enable;
+    $('#nightStart').value = night.start;
+    $('#nightEnd').value = night.end;
+    $('#nightPausePrivate').checked = !!night.pause_private;
+    $('#nightStartText').value = night.start_text;
+    $('#nightEndText').value = night.end_text;
+    var box = $('#nightChips');
+    var input = $('#nightInput');
+    $all('.chip', box).forEach(function (n) { n.remove(); });
+    night.notify_groups.forEach(function (v) {
+      var chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.innerHTML = esc(v) +
+        '<button type="button" class="chip-x" data-act="del-night-group" data-value="' + esc(v) + '">×</button>';
+      box.insertBefore(chip, input);
+    });
   }
 
   function targetLabel(t) {
@@ -724,6 +824,10 @@ textarea.input{resize:vertical;min-height:64px}
       '规则 ' + rt.rules + ' 条',
       '静默群 ' + rt.blocked_groups + ' 个'
     ];
+    if (rt.night) {
+      parts.push('夜间休眠 ' + rt.night.start + '-' + rt.night.end +
+        (rt.night.enable ? (rt.night.active ? '（休眠中）' : '') : '（未开启）'));
+    }
     var html = '<div class="runtime-line">' + parts.map(function (p) {
       return '<span>' + esc(p) + '</span>';
     }).join('<span class="sep">·</span>') + '</div>';
@@ -835,6 +939,15 @@ textarea.input{resize:vertical;min-height:64px}
     var kind = input.getAttribute('data-chip-input');
     var gid = input.getAttribute('data-g');
     var added = false;
+    if (kind === 'night') {
+      added = addMany(state.config.night.notify_groups, raw);
+      if (added) {
+        markDirty();
+        renderNight();
+        setTimeout(function () { focusChip('night'); }, 30);
+      }
+      return;
+    }
     if (kind === 'groups') {
       var group = findGroup(gid);
       if (group) added = addMany(group.group_ids, raw);
@@ -957,6 +1070,16 @@ textarea.input{resize:vertical;min-height:64px}
     var rid = btn.getAttribute('data-r');
     var group = findGroup(gid);
 
+    if (act === 'del-night-group') {
+      var nightGroup = btn.getAttribute('data-value');
+      state.config.night.notify_groups = state.config.night.notify_groups.filter(function (v) {
+        return v !== nightGroup;
+      });
+      markDirty();
+      renderNight();
+      return;
+    }
+
     if (!group) return;
 
     if (act === 'del-group-id') {
@@ -1027,6 +1150,30 @@ textarea.input{resize:vertical;min-height:64px}
     $('#dedupeInput').addEventListener('input', function (e) {
       var v = parseInt(e.target.value, 10);
       state.config.dedupe_seconds = isNaN(v) ? 0 : Math.max(0, v);
+      markDirty();
+    });
+    $('#nightEnable').addEventListener('change', function (e) {
+      state.config.night.enable = !!e.target.checked;
+      markDirty();
+    });
+    $('#nightStart').addEventListener('change', function (e) {
+      state.config.night.start = e.target.value || '02:00';
+      markDirty();
+    });
+    $('#nightEnd').addEventListener('change', function (e) {
+      state.config.night.end = e.target.value || '07:00';
+      markDirty();
+    });
+    $('#nightPausePrivate').addEventListener('change', function (e) {
+      state.config.night.pause_private = !!e.target.checked;
+      markDirty();
+    });
+    $('#nightStartText').addEventListener('input', function (e) {
+      state.config.night.start_text = e.target.value;
+      markDirty();
+    });
+    $('#nightEndText').addEventListener('input', function (e) {
+      state.config.night.end_text = e.target.value;
       markDirty();
     });
 

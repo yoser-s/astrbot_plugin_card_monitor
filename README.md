@@ -26,6 +26,7 @@
 - **私聊兜底**：私聊目标会先发文字摘要，再发卡片，避免部分 QQ 客户端不显示 JSON 卡片
 - **去重**：同一监控组内，相同卡片在窗口期内只转发一次
 - **转发节流**：按组设置「启动等待 → 转发指定条数 → 休眠 → 循环」，避免短时间集中转发
+- **夜间休眠**：默认 02:00–07:00 暂停转发并保持监听群静默，开始/结束向指定群发通知
 - **组内静默**：开启「屏蔽本组群消息」后，该组内所有群不会触发回复、指令或 AI，只保留卡片监控与转发
 - **WebUI 管理页**：可视化编辑监控组、规则、目标，并支持用真实文本测试规则
 - **旧配置迁移**：自动把旧版扁平配置迁移为「默认监控组」
@@ -52,6 +53,7 @@ git clone https://github.com/yoser-s/astrbot_plugin_card_monitor.git
    - 选择转发目标（好友私聊 / 群聊）
    - 需要静默群消息时，打开「屏蔽本组群消息」
    - 需要控制转发节奏时，填写「启动等待 / 每批条数 / 批间休眠」
+   - 需要夜间停止发送时，在「夜间休眠」里设置时间段和通知群
 5. 点「保存配置」，立即生效，无需重启
 
 页面里的「测试规则」可以直接粘贴一条真实卡片文字，确认能否命中以及提取到的数值。
@@ -72,6 +74,15 @@ data/plugin_data/astrbot_plugin_card_monitor/monitor.json
   "enable": true,
   "blocked_groups": [],
   "dedupe_seconds": 600,
+  "night": {
+    "enable": true,
+    "start": "02:00",
+    "end": "07:00",
+    "notify_groups": ["123456789"],
+    "pause_private": false,
+    "start_text": "夜间休眠开始：02:00-07:00 暂停自动转发，群消息保持静默。",
+    "end_text": "夜间休眠结束：已恢复自动转发。"
+  },
   "groups": [
     {
       "id": "default01",
@@ -106,6 +117,11 @@ data/plugin_data/astrbot_plugin_card_monitor/monitor.json
 | `enable` | 插件总开关 |
 | `blocked_groups` | 兼容旧版保留的全局静默群；新配置建议使用组内 `silent` |
 | `dedupe_seconds` | 去重窗口（秒），0 表示不去重 |
+| `night.enable` | 是否启用夜间休眠 |
+| `night.start/end` | 休眠时间段，`HH:MM` 格式，支持跨午夜 |
+| `night.notify_groups` | 休眠开始/结束时接收通知的群号 |
+| `night.pause_private` | 休眠时是否连私聊转发也暂停 |
+| `night.start_text/end_text` | 开始/结束通知文案 |
 | `groups[].silent` | 是否屏蔽本组所有群的消息（只保留卡片转发） |
 | `groups[].start_delay` | 启动后等待多少秒再开始转发，0 表示立即开始 |
 | `groups[].batch_size` | 每批最多转发多少条；0 表示不限 |
@@ -140,6 +156,16 @@ data/plugin_data/astrbot_plugin_card_monitor/monitor.json
 4. 休眠结束后重新开始下一批，循环往复
 
 `batch_size` 填 `0` 表示不限条数；`batch_sleep` 填 `0` 表示不额外休眠。
+
+## 夜间休眠
+
+默认在 `02:00-07:00` 暂停自动转发：
+
+- 休眠期间不再向群内转发卡片
+- 所有正在监听的群仍然保持屏蔽指令状态，不会触发 AI 回复或其它插件
+- 休眠开始和结束时，向 `notify_groups` 里的群各发一条通知
+- 如需连私聊转发一起暂停，打开「休眠时也暂停私聊转发」
+- 时间段支持跨午夜，例如 `22:00-07:00`
 
 ## 注意事项
 
