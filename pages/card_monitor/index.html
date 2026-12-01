@@ -190,6 +190,9 @@ textarea.input{resize:vertical;min-height:64px}
 .silent-row .switch{margin-top:1px}
 .silent-row b{font-size:12.5px}
 .silent-row .hint{margin:2px 0 0}
+.throttle-block{margin-top:12px;padding:12px 13px;border:1px dashed var(--line);border-radius:12px}
+.throttle-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.throttle-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:9px}
 .rules-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:20px;padding-top:16px;border-top:1px dashed var(--line)}
 .rules{display:flex;flex-direction:column;gap:10px;margin-top:10px}
 .rule{background:var(--card-2);border:1px solid var(--line);border-radius:13px;padding:12px 13px}
@@ -259,6 +262,7 @@ textarea.input{resize:vertical;min-height:64px}
 @media (max-width:760px){
   .app{padding:18px 12px 104px}
   .grid2{grid-template-columns:1fr}
+  .throttle-grid{grid-template-columns:1fr}
   .rule-grid{grid-template-columns:1fr 1fr}
   .rule-grid .field:nth-child(2){grid-column:1 / -1}
   .group-summary{width:100%;order:5}
@@ -484,6 +488,9 @@ textarea.input{resize:vertical;min-height:64px}
         name: g.name || ('监控组 ' + (i + 1)),
         enabled: g.enabled !== false,
         silent: g.silent === true,
+        start_delay: Number(g.start_delay) > 0 ? Number(g.start_delay) : 0,
+        batch_size: Number(g.batch_size) > 0 ? Number(g.batch_size) : 0,
+        batch_sleep: Number(g.batch_sleep) > 0 ? Number(g.batch_sleep) : 0,
         group_ids: Array.isArray(g.group_ids) ? g.group_ids.map(String) : [],
         targets: Array.isArray(g.targets) ? g.targets.map(String) : [],
         rules: rules
@@ -577,6 +584,13 @@ textarea.input{resize:vertical;min-height:64px}
       ' value="' + esc(value) + '" placeholder="' + esc(placeholder) + '"></label>';
   }
 
+  function numField(g, field, label) {
+    var value = Number(g[field]) > 0 ? g[field] : '';
+    return '<label class="field"><span class="field-label">' + esc(label) + '</span>' +
+      '<input class="input" type="number" min="0" step="1" data-g="' + esc(g.id) +
+      '" data-field="' + field + '" value="' + esc(value) + '" placeholder="0"></label>';
+  }
+
   function ruleHtml(g, r) {
     return '<div class="rule" data-g="' + esc(g.id) + '" data-r="' + esc(r.id) + '">' +
       '<div class="rule-head">' +
@@ -612,7 +626,8 @@ textarea.input{resize:vertical;min-height:64px}
   function groupHtml(g) {
     var isCollapsed = !!collapsed[g.id];
     var summary = g.group_ids.length + ' 个群 · ' + g.rules.length + ' 条规则 · ' + g.targets.length + ' 个目标' +
-      (g.silent ? ' · 静默' : '');
+      (g.silent ? ' · 静默' : '') +
+      ((Number(g.start_delay) > 0 || Number(g.batch_size) > 0) ? ' · 节流' : '');
     var body = '';
     if (!isCollapsed) {
       body = '<div class="group-body">' +
@@ -629,6 +644,15 @@ textarea.input{resize:vertical;min-height:64px}
             (g.silent ? ' checked' : '') + '><span class="slider"></span></label>' +
           '<div><b>屏蔽本组群消息</b>' +
             '<p class="hint">开启后，本组内所有群里的任何消息都不会触发回复、指令或 AI，只保留卡片监控与转发。</p></div>' +
+        '</div>' +
+        '<div class="throttle-block">' +
+          '<div class="throttle-head"><span class="field-label">转发节流</span>' +
+            '<span class="hint">启动等待 → 转发 N 条 → 休眠 → 循环；填 0 表示不限</span></div>' +
+          '<div class="throttle-grid">' +
+            numField(g, 'start_delay', '启动等待（秒）') +
+            numField(g, 'batch_size', '每批条数') +
+            numField(g, 'batch_sleep', '批间休眠（秒）') +
+          '</div>' +
         '</div>' +
         '<div class="field-block">' +
           '<span class="field-label">转发目标<span class="hint-inline">命中后把卡片原样发到这些会话</span></span>' +
@@ -841,6 +865,9 @@ textarea.input{resize:vertical;min-height:64px}
       name: useTemplate ? '蜜薯价格监控' : ('监控组 ' + (state.config.groups.length + 1)),
       enabled: true,
       silent: false,
+      start_delay: 0,
+      batch_size: 0,
+      batch_sleep: 0,
       group_ids: [],
       rules: [],
       targets: []

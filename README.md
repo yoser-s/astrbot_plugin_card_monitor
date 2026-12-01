@@ -25,6 +25,7 @@
 - **原样转发**：命中后转发原始 JSON 卡片；发送失败自动降级为文字摘要
 - **私聊兜底**：私聊目标会先发文字摘要，再发卡片，避免部分 QQ 客户端不显示 JSON 卡片
 - **去重**：同一监控组内，相同卡片在窗口期内只转发一次
+- **转发节流**：按组设置「启动等待 → 转发指定条数 → 休眠 → 循环」，避免短时间集中转发
 - **组内静默**：开启「屏蔽本组群消息」后，该组内所有群不会触发回复、指令或 AI，只保留卡片监控与转发
 - **WebUI 管理页**：可视化编辑监控组、规则、目标，并支持用真实文本测试规则
 - **旧配置迁移**：自动把旧版扁平配置迁移为「默认监控组」
@@ -50,6 +51,7 @@ git clone https://github.com/yoser-s/astrbot_plugin_card_monitor.git
    - 添加匹配规则
    - 选择转发目标（好友私聊 / 群聊）
    - 需要静默群消息时，打开「屏蔽本组群消息」
+   - 需要控制转发节奏时，填写「启动等待 / 每批条数 / 批间休眠」
 5. 点「保存配置」，立即生效，无需重启
 
 页面里的「测试规则」可以直接粘贴一条真实卡片文字，确认能否命中以及提取到的数值。
@@ -76,6 +78,9 @@ data/plugin_data/astrbot_plugin_card_monitor/monitor.json
       "name": "蜜薯价格监控",
       "enabled": true,
       "silent": false,
+      "start_delay": 0,
+      "batch_size": 0,
+      "batch_sleep": 0,
       "group_ids": ["123456789"],
       "rules": [
         {
@@ -102,6 +107,9 @@ data/plugin_data/astrbot_plugin_card_monitor/monitor.json
 | `blocked_groups` | 兼容旧版保留的全局静默群；新配置建议使用组内 `silent` |
 | `dedupe_seconds` | 去重窗口（秒），0 表示不去重 |
 | `groups[].silent` | 是否屏蔽本组所有群的消息（只保留卡片转发） |
+| `groups[].start_delay` | 启动后等待多少秒再开始转发，0 表示立即开始 |
+| `groups[].batch_size` | 每批最多转发多少条；0 表示不限 |
+| `groups[].batch_sleep` | 每批转发完成后休眠多少秒，再开始下一批 |
 | `groups[].group_ids` | 该组监控的群号 |
 | `groups[].rules[].pattern` | 正则，第 1 个捕获组为数值；没有捕获组时取整个匹配 |
 | `groups[].rules[].min/max` | 数值阈值，闭区间，`null` 表示不限 |
@@ -121,6 +129,17 @@ data/plugin_data/astrbot_plugin_card_monitor/monitor.json
   "enabled": true
 }
 ```
+
+## 转发节流
+
+每个监控组独立计时：
+
+1. 插件加载或保存配置后，先等待 `start_delay` 秒
+2. 开始转发，最多连续转发 `batch_size` 条
+3. 达到条数后休眠 `batch_sleep` 秒
+4. 休眠结束后重新开始下一批，循环往复
+
+`batch_size` 填 `0` 表示不限条数；`batch_sleep` 填 `0` 表示不额外休眠。
 
 ## 注意事项
 

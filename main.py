@@ -74,7 +74,7 @@ class RawJson(Json):
     PLUGIN_NAME,
     "yosers",
     "按监控组监控群卡片消息：一组可包含多个群、多条规则与多个转发目标",
-    "0.2.0",
+    "0.2.2",
 )
 class CardMonitorPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -279,6 +279,9 @@ class CardMonitorPlugin(Star):
             "name": name,
             "enabled": _to_bool(raw.get("enabled", True)),
             "silent": _to_bool(raw.get("silent", False)),
+            "start_delay": max(0, min(86400, _to_int(raw.get("start_delay", 0), 0))),
+            "batch_size": max(0, min(10000, _to_int(raw.get("batch_size", 0), 0))),
+            "batch_sleep": max(0, min(MAX_DEDUPE, _to_int(raw.get("batch_sleep", 0), 0))),
             "group_ids": self._norm_ids(raw.get("group_ids", [])),
             "rules": rules,
             "targets": targets,
@@ -357,7 +360,7 @@ class CardMonitorPlugin(Star):
     # ------------------------------------------------------------------
     # 运行时索引
     # ------------------------------------------------------------------
-    def _compile(self):
+    def _compile(self, reset_throttle: bool = True):
         self._regex_cache: dict[str, re.Pattern | None] = {}
         self._group_index: dict[str, list[dict]] = {}
         self._active_group_count = 0
@@ -376,6 +379,16 @@ class CardMonitorPlugin(Star):
             if group["enabled"] and group.get("silent"):
                 blocked.update(group["group_ids"])
         self._blocked = blocked
+
+        now = time.time()
+        old_throttle = {} if reset_throttle else getattr(self, "_throttle", {})
+        self._throttle = {}
+        for group in self._data["groups"]:
+            state = old_throttle.get(group["id"])
+            if state is None:
+                state = {"next_at": now + group["start_delay"], "count": 0}
+            self._throttle[group["id"]] = state
+
         self._warnings = self._build_warnings()
 
     def _build_warnings(self) -> list[str]:
@@ -661,6 +674,27 @@ class CardMonitorPlugin(Star):
             )
             return
 
+        now = time.time()
+        throttle = self._throttle.setdefault(
+            monitor_group["id"], {"next_at": now, "count": 0}
+        )
+        if now < throttle["next_at"]:
+            logger.info(
+                f"{PLUGIN_TAG} 监控组「{monitor_group['name']}」节流等待中，"
+                f"剩余 {int(throttle['next_at'] - now)} 秒，跳过群 {group_id}"
+            )
+            return
+        batch_size = monitor_group.get("batch_size", 0)
+        if batch_size > 0 and throttle["count"] >= batch_size:
+            batch_sleep = monitor_group.get("batch_sleep", 0)
+            throttle["next_at"] = now + batch_sleep
+            throttle["count"] = 0
+            logger.info(
+                f"{PLUGIN_TAG} 监控组「{monitor_group['name']}」本批已满，"
+                f"休眠 {batch_sleep} 秒，跳过群 {group_id}"
+            )
+            return
+
         key = hashlib.md5(
             (
                 monitor_group["id"]
@@ -670,7 +704,6 @@ class CardMonitorPlugin(Star):
                 + json.dumps(payload, sort_keys=True, ensure_ascii=False)
             ).encode("utf-8")
         ).hexdigest()
-        now = time.time()
         last = self._seen.get(key, 0)
         if self._data["dedupe_seconds"] > 0 and now - last < self._data["dedupe_seconds"]:
             logger.info(
@@ -735,6 +768,16 @@ class CardMonitorPlugin(Star):
                     logger.info(f"{PLUGIN_TAG} 已转发文字摘要 -> {target}")
                 except Exception as e2:
                     logger.error(f"{PLUGIN_TAG} 文字摘要转发也失败 -> {target}: {e2}")
+
+        throttle["count"] += 1
+        if batch_size > 0 and throttle["count"] >= batch_size:
+            batch_sleep = monitor_group.get("batch_sleep", 0)
+            throttle["next_at"] = time.time() + batch_sleep
+            throttle["count"] = 0
+            logger.info(
+                f"{PLUGIN_TAG} 监控组「{monitor_group['name']}」已转发 {batch_size} 条，"
+                f"休眠 {batch_sleep} 秒后继续"
+            )
 
     def _fallback_text(self, summary: str, payload: dict) -> str:
         links = self._collect_links(payload)
