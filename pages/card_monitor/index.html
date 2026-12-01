@@ -314,7 +314,11 @@ textarea.input{resize:vertical;min-height:64px}
       <div class="field">
         <span class="field-label">去重窗口（秒）</span>
         <input type="number" class="input" id="dedupeInput" min="0" step="1">
-        <p class="hint">同一去重范围内，相同卡片在该时间内只转发一次；0 表示不去重。</p>
+        <label class="check" style="margin-top:8px">
+          <input type="checkbox" id="dedupeDaily">
+          <span>按天去重（当天相同范围只发一次，第二天重置）</span>
+        </label>
+        <p class="hint">适合当天价格固定的场景；开启后去重窗口不再生效。</p>
       </div>
       <div class="field">
         <span class="field-label">去重范围</span>
@@ -419,6 +423,7 @@ textarea.input{resize:vertical;min-height:64px}
       blocked_groups: [],
       dedupe_seconds: 600,
       dedupe_scope: 'sender',
+      dedupe_daily: false,
       night: {
         enable: true,
         start: '02:00',
@@ -581,6 +586,7 @@ textarea.input{resize:vertical;min-height:64px}
       dedupe_seconds: (cfg.dedupe_seconds === null || cfg.dedupe_seconds === undefined)
         ? 600 : Number(cfg.dedupe_seconds),
       dedupe_scope: cfg.dedupe_scope || 'sender',
+      dedupe_daily: cfg.dedupe_daily === true,
       night: normalizeNight(cfg.night),
       groups: groups
     };
@@ -634,6 +640,8 @@ textarea.input{resize:vertical;min-height:64px}
     $('#enableSwitch').checked = !!state.config.enable;
     $('#dedupeInput').value = state.config.dedupe_seconds;
     $('#dedupeScope').value = state.config.dedupe_scope;
+    $('#dedupeDaily').checked = !!state.config.dedupe_daily;
+    $('#dedupeInput').disabled = !!state.config.dedupe_daily;
     renderNight();
     renderGroups();
     renderRuntime();
@@ -1169,6 +1177,11 @@ textarea.input{resize:vertical;min-height:64px}
     });
     $('#dedupeScope').addEventListener('change', function (e) {
       state.config.dedupe_scope = e.target.value;
+      markDirty();
+    });
+    $('#dedupeDaily').addEventListener('change', function (e) {
+      state.config.dedupe_daily = !!e.target.checked;
+      $('#dedupeInput').disabled = state.config.dedupe_daily;
       markDirty();
     });
     $('#nightEnable').addEventListener('change', function (e) {

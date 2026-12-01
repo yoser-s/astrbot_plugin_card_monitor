@@ -24,7 +24,7 @@
 - **规则**：关键词粗筛、正则提取数值（第 1 个捕获组）、最低值 / 最高值（闭区间）
 - **原样转发**：命中后转发原始 JSON 卡片；发送失败自动降级为文字摘要
 - **私聊兜底**：私聊目标会先发文字摘要，再发卡片，避免部分 QQ 客户端不显示 JSON 卡片
-- **去重**：可按「相同内容 / 同一发送者 + 相同内容 / 同群 / 同群 + 同一发送者」四种范围去重
+- **去重**：可按「相同内容 / 同一发送者 + 相同内容 / 同群 / 同群 + 同一发送者」四种范围去重，支持按天去重
 - **转发节流**：按组设置「启动等待 → 转发指定条数 → 休眠 → 循环」，避免短时间集中转发
 - **夜间休眠**：默认 02:00–07:00 暂停转发并保持监听群静默，开始/结束向指定群发通知
 - **组内静默**：开启「屏蔽本组群消息」后，该组内所有群不会触发回复、指令或 AI，只保留卡片监控与转发
@@ -75,6 +75,7 @@ data/plugin_data/astrbot_plugin_card_monitor/monitor.json
   "blocked_groups": [],
   "dedupe_seconds": 600,
   "dedupe_scope": "sender",
+  "dedupe_daily": false,
   "night": {
     "enable": true,
     "start": "02:00",
@@ -119,6 +120,7 @@ data/plugin_data/astrbot_plugin_card_monitor/monitor.json
 | `blocked_groups` | 兼容旧版保留的全局静默群；新配置建议使用组内 `silent` |
 | `dedupe_seconds` | 去重窗口（秒），0 表示不去重 |
 | `dedupe_scope` | 去重范围：`content` / `sender` / `group` / `group_sender` |
+| `dedupe_daily` | 是否按天去重；开启后当天相同范围只发一次，第二天重置 |
 | `night.enable` | 是否启用夜间休眠 |
 | `night.start/end` | 休眠时间段，`HH:MM` 格式，支持跨午夜 |
 | `night.notify_groups` | 休眠开始/结束时接收通知的群号 |
@@ -167,6 +169,8 @@ data/plugin_data/astrbot_plugin_card_monitor/monitor.json
 - `group_sender`：同一群 + 同一发送者 + 相同内容，最严格
 
 如果卡片代表每个发送者各自的库存，推荐 `sender`；如果是全服统一行情，推荐 `content`。
+
+开启「按天去重」后，当天相同范围内只转发一次，第二天自动重置，适合当天价格固定、第二天才变的场景。此时去重窗口不再生效。
 
 ## 夜间休眠
 

@@ -81,7 +81,7 @@ class RawJson(Json):
     PLUGIN_NAME,
     "yosers",
     "按监控组监控群卡片消息：一组可包含多个群、多条规则与多个转发目标",
-    "0.3.1",
+    "0.3.2",
 )
 class CardMonitorPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -143,6 +143,7 @@ class CardMonitorPlugin(Star):
             "blocked_groups": [],
             "dedupe_seconds": DEFAULT_DEDUPE,
             "dedupe_scope": "sender",
+            "dedupe_daily": False,
             "night": {
                 "enable": True,
                 "start": DEFAULT_NIGHT_START,
@@ -268,6 +269,7 @@ class CardMonitorPlugin(Star):
                 in {"content", "sender", "group", "group_sender"}
                 else "sender"
             ),
+            "dedupe_daily": _to_bool(raw.get("dedupe_daily", False)),
             "night": self._normalize_night(raw.get("night")),
             "groups": groups,
         }
@@ -862,9 +864,19 @@ class CardMonitorPlugin(Star):
         if scope in ("sender", "group_sender"):
             key_parts.append(str(event.get_sender_id()))
         key_parts.append(json.dumps(payload, sort_keys=True, ensure_ascii=False))
+        dedupe_daily = bool(self._data.get("dedupe_daily"))
+        if dedupe_daily:
+            key_parts.append(datetime.now().strftime("%Y-%m-%d"))
         key = hashlib.md5("|".join(key_parts).encode("utf-8")).hexdigest()
         last = self._seen.get(key, 0)
-        if self._data["dedupe_seconds"] > 0 and now - last < self._data["dedupe_seconds"]:
+        if dedupe_daily:
+            if last:
+                logger.info(
+                    f"{PLUGIN_TAG} 命中「{monitor_group['name']} / {rule['name']}={value}」"
+                    f"但今天已经转发过相同内容，跳过群 {group_id}"
+                )
+                return
+        elif self._data["dedupe_seconds"] > 0 and now - last < self._data["dedupe_seconds"]:
             logger.info(
                 f"{PLUGIN_TAG} 命中「{monitor_group['name']} / {rule['name']}={value}」"
                 f"但仍在去重窗口，跳过群 {group_id}"
