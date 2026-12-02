@@ -31,6 +31,7 @@ MANUAL_CAPTURE_SECONDS = 300
 MANUAL_START_TEXT = "已开始抓取：接下来 5 分钟不限条数转发，夜间休眠也不会暂停；5 分钟后自动结束。"
 MANUAL_RESTART_TEXT = "抓取已重新计时：再持续 5 分钟。"
 MANUAL_END_TEXT = "抓取已结束：已恢复静默监控，不再自动转发。"
+MANUAL_NO_GROUP_TEXT = "当前会话不是任何手动模式监控组的结果群，无法开启抓取。"
 
 DEFAULT_RULE = {
     "name": "蜜薯价格",
@@ -85,7 +86,7 @@ class RawJson(Json):
     PLUGIN_NAME,
     "yosers",
     "按监控组监控群卡片消息：一组可包含多个群、多条规则与多个转发目标",
-    "0.4.0",
+    "0.5.0",
 )
 class CardMonitorPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -94,11 +95,9 @@ class CardMonitorPlugin(Star):
         self._seen: dict[str, float] = {}
         self._last_hit: dict | None = None
         self._loaded_at = time.strftime("%Y-%m-%d %H:%M:%S")
-        self._night_active = False
+        self._night_states: dict[str, bool] = {}
         self._night_task: asyncio.Task | None = None
-        self._manual_until = 0.0
-        self._manual_task: asyncio.Task | None = None
-        self._manual_umo = ""
+        self._manual_sessions: dict[str, dict] = {}
         self._store_path = self._resolve_store_path()
         self._data = self._load_store()
         self._compile()
@@ -110,14 +109,13 @@ class CardMonitorPlugin(Star):
         )
 
     async def initialize(self):
-        self._night_active = self._is_night_now()
+        auto_groups = [g for g in self._data["groups"] if g["mode"] == "auto"]
+        manual_groups = [g for g in self._data["groups"] if g["mode"] == "manual"]
         if self._night_task is None or self._night_task.done():
             self._night_task = asyncio.create_task(self._night_loop())
         logger.info(
-            f"{PLUGIN_TAG} 夜间休眠 | "
-            f"{'已开启' if self._data['night']['enable'] else '未开启'} "
-            f"| {self._data['night']['start']}-{self._data['night']['end']} "
-            f"| 当前 {'休眠中' if self._night_active else '不在休眠时段'}"
+            f"{PLUGIN_TAG} 运行模式 | 自动监控组 {len(auto_groups)} 个 "
+            f"| 手动触发组 {len(manual_groups)} 个"
         )
 
     async def terminate(self):
@@ -128,13 +126,15 @@ class CardMonitorPlugin(Star):
             except asyncio.CancelledError:
                 pass
             self._night_task = None
-        if self._manual_task is not None:
-            self._manual_task.cancel()
-            try:
-                await self._manual_task
-            except asyncio.CancelledError:
-                pass
-            self._manual_task = None
+        for session in list(self._manual_sessions.values()):
+            task = session.get("task")
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        self._manual_sessions.clear()
 
     # ------------------------------------------------------------------
     # 配置存储
@@ -259,12 +259,13 @@ class CardMonitorPlugin(Star):
             raw_groups = []
 
         seen_group_ids: set[str] = set()
+        global_night = self._normalize_night(raw.get("night"))
         for index, item in enumerate(raw_groups):
             if not isinstance(item, dict):
                 if strict:
                     raise ValueError(f"第 {index + 1} 个监控组格式不正确")
                 continue
-            group = self._normalize_group(item, index, strict)
+            group = self._normalize_group(item, index, strict, global_night)
             if group["id"] in seen_group_ids:
                 group["id"] = uuid.uuid4().hex[:8]
             seen_group_ids.add(group["id"])
@@ -322,7 +323,9 @@ class CardMonitorPlugin(Star):
         except (TypeError, ValueError):
             return default
 
-    def _normalize_group(self, raw: dict, index: int, strict: bool) -> dict:
+    def _normalize_group(
+        self, raw: dict, index: int, strict: bool, fallback_night: dict | None = None
+    ) -> dict:
         name = str(raw.get("name") or "").strip()[:40] or f"监控组 {index + 1}"
         raw_id = str(raw.get("id") or "").strip()
         gid = raw_id if re.fullmatch(r"[A-Za-z0-9_-]{1,32}", raw_id) else uuid.uuid4().hex[:8]
@@ -370,11 +373,20 @@ class CardMonitorPlugin(Star):
             if target not in targets:
                 targets.append(target)
 
+        raw_night = raw.get("night")
+        if not isinstance(raw_night, dict):
+            raw_night = fallback_night or {}
+        mode = str(raw.get("mode") or "auto").strip().lower()
+        if mode not in ("auto", "manual"):
+            mode = "auto"
+
         return {
             "id": gid,
             "name": name,
             "enabled": _to_bool(raw.get("enabled", True)),
+            "mode": mode,
             "silent": _to_bool(raw.get("silent", False)),
+            "night": self._normalize_night(raw_night),
             "start_delay": max(0, min(86400, _to_int(raw.get("start_delay", 0), 0))),
             "batch_size": max(0, min(10000, _to_int(raw.get("batch_size", 0), 0))),
             "batch_sleep": max(0, min(MAX_DEDUPE, _to_int(raw.get("batch_sleep", 0), 0))),
@@ -514,9 +526,17 @@ class CardMonitorPlugin(Star):
         )
         if no_pattern:
             warnings.append(f"有 {no_pattern} 条规则还没填正则，暂不参与匹配")
-        night = self._data.get("night") or {}
-        if night.get("enable") and not night.get("notify_groups"):
-            warnings.append("夜间休眠已开启，但还没有设置休眠开始/结束的通知群")
+        night_missing = [
+            g["name"]
+            for g in enabled_groups
+            if g["mode"] == "auto"
+            and g["night"]["enable"]
+            and not g["night"]["notify_groups"]
+        ]
+        if night_missing:
+            warnings.append(
+                "以下自动监控组开启了夜间休眠但未设置通知群：" + "、".join(night_missing)
+            )
         return warnings
 
     def _regex(self, pattern: str) -> re.Pattern | None:
@@ -531,6 +551,29 @@ class CardMonitorPlugin(Star):
         return compiled
 
     def _runtime_info(self) -> dict:
+        auto_groups = [
+            g for g in self._data["groups"] if g["enabled"] and g["mode"] == "auto"
+        ]
+        manual_groups = [
+            g for g in self._data["groups"] if g["enabled"] and g["mode"] == "manual"
+        ]
+        night_active = [
+            {
+                "name": g["name"],
+                "start": g["night"]["start"],
+                "end": g["night"]["end"],
+            }
+            for g in auto_groups
+            if self._is_night_now(g)
+        ]
+        manual_active = [
+            {
+                "name": g["name"],
+                "remaining": max(0, int(self._manual_remaining(g["id"]))),
+            }
+            for g in manual_groups
+            if self._is_manual_active(g["id"])
+        ]
         return {
             "enabled": self._data["enable"],
             "monitor_groups": len(self._data["groups"]),
@@ -538,16 +581,18 @@ class CardMonitorPlugin(Star):
             "rules": self._rule_count,
             "blocked_groups": len(self._blocked),
             "watched_groups": sorted(self._group_index.keys()),
+            "auto_groups": len(auto_groups),
+            "manual_groups": len(manual_groups),
             "night": {
-                "active": self._is_night_now(),
-                "enable": self._data["night"]["enable"],
-                "start": self._data["night"]["start"],
-                "end": self._data["night"]["end"],
-                "notify_groups": self._data["night"]["notify_groups"],
+                "active": bool(night_active),
+                "active_groups": night_active,
+                "enabled_groups": len(
+                    [g for g in auto_groups if g["night"]["enable"]]
+                ),
             },
             "manual": {
-                "active": self._is_manual_active(),
-                "remaining": max(0, int(self._manual_until - time.time())),
+                "active": bool(manual_active),
+                "active_groups": manual_active,
             },
             "last_hit": self._last_hit,
             "warnings": self._warnings,
@@ -555,8 +600,8 @@ class CardMonitorPlugin(Star):
             "store_path": str(self._store_path),
         }
 
-    def _is_night_now(self) -> bool:
-        night = self._data.get("night") or {}
+    def _is_night_now(self, group: dict | None = None) -> bool:
+        night = (group or {}).get("night") or {}
         if not night.get("enable"):
             return False
         start = self._hhmm_minutes(night.get("start"), 120)
@@ -573,23 +618,39 @@ class CardMonitorPlugin(Star):
         logger.info(f"{PLUGIN_TAG} 夜间休眠检查任务已启动，每 {NIGHT_CHECK_INTERVAL} 秒检查一次")
         while True:
             try:
-                active = self._is_night_now()
-                if active != self._night_active:
-                    self._night_active = active
-                    if not self._is_manual_active():
-                        await self._send_night_notice(active)
+                valid_ids = set()
+                for group in self._data["groups"]:
+                    if not group["enabled"] or group["mode"] != "auto":
+                        self._night_states.pop(group["id"], None)
+                        continue
+                    valid_ids.add(group["id"])
+                    active = self._is_night_now(group)
+                    previous = self._night_states.get(group["id"])
+                    if previous is None:
+                        self._night_states[group["id"]] = active
+                        continue
+                    if active != previous:
+                        self._night_states[group["id"]] = active
+                        if not self._is_manual_active(group["id"]):
+                            await self._send_night_notice(group, active)
+                for gid in list(self._night_states):
+                    if gid not in valid_ids:
+                        self._night_states.pop(gid, None)
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 logger.error(f"{PLUGIN_TAG} 夜间休眠检查异常: {e}")
             await asyncio.sleep(NIGHT_CHECK_INTERVAL)
 
-    async def _send_night_notice(self, start: bool):
-        night = self._data["night"]
+    async def _send_night_notice(self, group: dict, start: bool):
+        night = group["night"]
         groups = night["notify_groups"]
         text = night["start_text"] if start else night["end_text"]
         if not groups:
-            logger.warning(f"{PLUGIN_TAG} 夜间休眠{'开始' if start else '结束'}，但未配置通知群")
+            logger.warning(
+                f"{PLUGIN_TAG} 监控组「{group['name']}」夜间休眠"
+                f"{'开始' if start else '结束'}，但未配置通知群"
+            )
             return
 
         platform = self.context.get_platform("aiocqhttp")
@@ -602,7 +663,8 @@ class CardMonitorPlugin(Star):
             try:
                 await self.context.send_message(umo, MessageChain([Plain(text)]))
                 logger.info(
-                    f"{PLUGIN_TAG} 已发送夜间休眠{'开始' if start else '结束'}通知 -> 群 {group_id}"
+                    f"{PLUGIN_TAG} 监控组「{group['name']}」夜间休眠"
+                    f"{'开始' if start else '结束'}通知 -> 群 {group_id}"
                 )
             except Exception as e:
                 logger.error(f"{PLUGIN_TAG} 夜间休眠通知发送失败 -> 群 {group_id}: {e}")
@@ -713,8 +775,33 @@ class CardMonitorPlugin(Star):
     # ------------------------------------------------------------------
     # 事件处理
     # ------------------------------------------------------------------
-    def _is_manual_active(self) -> bool:
-        return self._manual_until > time.time()
+    def _is_manual_active(self, group_id: str) -> bool:
+        now = time.time()
+        for session in self._manual_sessions.values():
+            if session["until"] > now and group_id in session["group_ids"]:
+                return True
+        return False
+
+    def _manual_remaining(self, group_id: str) -> float:
+        now = time.time()
+        remaining = 0.0
+        for session in self._manual_sessions.values():
+            if session["until"] > now and group_id in session["group_ids"]:
+                remaining = max(remaining, session["until"] - now)
+        return remaining
+
+    def _should_forward_now(self, group: dict) -> bool:
+        if not group.get("enabled"):
+            return False
+        if group.get("mode") == "manual":
+            return self._is_manual_active(group["id"])
+        return not self._is_night_now(group)
+
+    def _event_target_key(self, event: AstrMessageEvent) -> str:
+        group_id = self._digits(event.get_group_id())
+        if group_id:
+            return f"group:{group_id}"
+        return f"private:{self._digits(event.get_sender_id())}"
 
     def _event_umo(self, event: AstrMessageEvent) -> str:
         platform_id = event.get_platform_id()
@@ -723,25 +810,53 @@ class CardMonitorPlugin(Star):
             return f"{platform_id}:GroupMessage:{group_id}"
         return f"{platform_id}:FriendMessage:{event.get_sender_id()}"
 
-    async def _start_manual_capture(self, umo: str, restarted: bool):
-        self._manual_until = time.time() + MANUAL_CAPTURE_SECONDS
-        self._manual_umo = umo
-        if self._manual_task is not None and not self._manual_task.done():
-            self._manual_task.cancel()
-        self._manual_task = asyncio.create_task(self._manual_timer())
+    def _manual_groups_for_event(self, event: AstrMessageEvent) -> list[dict]:
+        target_key = self._event_target_key(event)
+        return [
+            group
+            for group in self._data["groups"]
+            if group["enabled"]
+            and group["mode"] == "manual"
+            and target_key in group["targets"]
+        ]
+
+    async def _start_manual_capture(
+        self, umo: str, groups: list[dict], restarted: bool
+    ):
+        now = time.time()
+        group_ids = {group["id"] for group in groups}
+        existing = self._manual_sessions.get(umo)
+        if existing:
+            task = existing.get("task")
+            if task is not None and not task.done():
+                task.cancel()
+        session = {
+            "until": now + MANUAL_CAPTURE_SECONDS,
+            "group_ids": group_ids,
+        }
+        session["task"] = asyncio.create_task(self._manual_timer(umo))
+        self._manual_sessions[umo] = session
         text = MANUAL_RESTART_TEXT if restarted else MANUAL_START_TEXT
         await self._send_manual_notice(umo, text)
         logger.info(
             f"{PLUGIN_TAG} 手动抓取{'重新计时' if restarted else '已开始'} | "
-            f"{MANUAL_CAPTURE_SECONDS} 秒 | 通知会话 {umo}"
+            f"{MANUAL_CAPTURE_SECONDS} 秒 | 监控组 {len(group_ids)} 个 | 会话 {umo}"
         )
 
-    async def _manual_timer(self):
+    async def _manual_timer(self, umo: str):
         try:
-            await asyncio.sleep(MANUAL_CAPTURE_SECONDS)
-            self._manual_until = 0
-            await self._send_manual_notice(self._manual_umo, MANUAL_END_TEXT)
-            logger.info(f"{PLUGIN_TAG} 手动抓取已结束，恢复静默监控")
+            session = self._manual_sessions.get(umo)
+            if session is None:
+                return
+            while True:
+                remaining = session["until"] - time.time()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(remaining, 5))
+            if self._manual_sessions.get(umo) is session:
+                self._manual_sessions.pop(umo, None)
+                await self._send_manual_notice(umo, MANUAL_END_TEXT)
+                logger.info(f"{PLUGIN_TAG} 手动抓取已结束，会话 {umo}")
         except asyncio.CancelledError:
             raise
 
@@ -773,8 +888,13 @@ class CardMonitorPlugin(Star):
         if str(event.get_sender_id()) == str(event.get_self_id()):
             return
         umo = self._event_umo(event)
-        restarted = self._is_manual_active()
-        await self._start_manual_capture(umo, restarted)
+        groups = self._manual_groups_for_event(event)
+        if not groups:
+            await self._send_manual_notice(umo, MANUAL_NO_GROUP_TEXT)
+            event.stop_event()
+            return
+        restarted = umo in self._manual_sessions
+        await self._start_manual_capture(umo, groups, restarted)
         event.stop_event()
 
     @filter.platform_adapter_type(filter.PlatformAdapterType.AIOCQHTTP)
@@ -786,20 +906,15 @@ class CardMonitorPlugin(Star):
         if not group_id:
             return
         monitor_groups = self._group_index.get(group_id, [])
-        night_active = self._is_night_now()
-        manual_active = self._is_manual_active()
-        is_blocked = group_id in self._blocked or (
-            bool(monitor_groups) and (night_active or not manual_active)
+        forward_groups = [g for g in monitor_groups if self._should_forward_now(g)]
+        is_blocked = group_id in self._blocked or any(
+            not self._should_forward_now(g) for g in monitor_groups
         )
         if not monitor_groups and not is_blocked:
             return
 
-        if (
-            monitor_groups
-            and manual_active
-            and str(event.get_sender_id()) != str(event.get_self_id())
-        ):
-            await self._check_card(event, group_id, monitor_groups)
+        if forward_groups and str(event.get_sender_id()) != str(event.get_self_id()):
+            await self._check_card(event, group_id, forward_groups)
 
         if is_blocked:
             event.stop_event()
@@ -908,9 +1023,16 @@ class CardMonitorPlugin(Star):
             )
             return
 
-        manual_active = self._is_manual_active()
-        if self._is_night_now() and not manual_active:
-            night = self._data["night"]
+        manual_active = (
+            monitor_group.get("mode") == "manual"
+            and self._is_manual_active(monitor_group["id"])
+        )
+        if (
+            monitor_group.get("mode") == "auto"
+            and self._is_night_now(monitor_group)
+            and not manual_active
+        ):
+            night = monitor_group["night"]
             if night["pause_private"]:
                 logger.info(
                     f"{PLUGIN_TAG} 夜间休眠中，暂停监控组「{monitor_group['name']}」的全部转发"
@@ -945,34 +1067,33 @@ class CardMonitorPlugin(Star):
                 )
                 return
 
-        if not manual_active:
-            key_parts = [monitor_group["id"]]
-            scope = self._data.get("dedupe_scope", "sender")
-            if scope in ("group", "group_sender"):
-                key_parts.append(group_id)
-            if scope in ("sender", "group_sender"):
-                key_parts.append(str(event.get_sender_id()))
-            key_parts.append(json.dumps(payload, sort_keys=True, ensure_ascii=False))
-            dedupe_daily = bool(self._data.get("dedupe_daily"))
-            if dedupe_daily:
-                key_parts.append(datetime.now().strftime("%Y-%m-%d"))
-            key = hashlib.md5("|".join(key_parts).encode("utf-8")).hexdigest()
-            last = self._seen.get(key, 0)
-            if dedupe_daily:
-                if last:
-                    logger.info(
-                        f"{PLUGIN_TAG} 命中「{monitor_group['name']} / {rule['name']}={value}」"
-                        f"但今天已经转发过相同内容，跳过群 {group_id}"
-                    )
-                    return
-            elif self._data["dedupe_seconds"] > 0 and now - last < self._data["dedupe_seconds"]:
+        key_parts = [monitor_group["id"]]
+        scope = self._data.get("dedupe_scope", "sender")
+        if scope in ("group", "group_sender"):
+            key_parts.append(group_id)
+        if scope in ("sender", "group_sender"):
+            key_parts.append(str(event.get_sender_id()))
+        key_parts.append(json.dumps(payload, sort_keys=True, ensure_ascii=False))
+        dedupe_daily = bool(self._data.get("dedupe_daily"))
+        if dedupe_daily:
+            key_parts.append(datetime.now().strftime("%Y-%m-%d"))
+        key = hashlib.md5("|".join(key_parts).encode("utf-8")).hexdigest()
+        last = self._seen.get(key, 0)
+        if dedupe_daily:
+            if last:
                 logger.info(
                     f"{PLUGIN_TAG} 命中「{monitor_group['name']} / {rule['name']}={value}」"
-                    f"但仍在去重窗口，跳过群 {group_id}"
+                    f"但今天已经转发过相同内容，跳过群 {group_id}"
                 )
                 return
-            self._seen[key] = now
-            self._seen = {k: v for k, v in self._seen.items() if now - v < 86400}
+        elif self._data["dedupe_seconds"] > 0 and now - last < self._data["dedupe_seconds"]:
+            logger.info(
+                f"{PLUGIN_TAG} 命中「{monitor_group['name']} / {rule['name']}={value}」"
+                f"但仍在去重窗口，跳过群 {group_id}"
+            )
+            return
+        self._seen[key] = now
+        self._seen = {k: v for k, v in self._seen.items() if now - v < 86400}
 
         self._last_hit = {
             "time": time.strftime("%Y-%m-%d %H:%M:%S"),

@@ -302,7 +302,7 @@ textarea.input{resize:vertical;min-height:64px}
     <div class="row-between">
       <div>
         <h2>全局设置</h2>
-        <p class="hint">关闭总开关后所有监控与静默都会停止；保存后立即生效。发送「开始抓取」开启 5 分钟连续转发，未开启时只静默监控、不自动转发。</p>
+        <p class="hint">关闭总开关后所有监控与静默都会停止；保存后立即生效。自动监控组持续转发，手动触发组发送「开始抓取」后转发 5 分钟。</p>
       </div>
       <label class="switch">
         <input type="checkbox" id="enableSwitch">
@@ -334,57 +334,10 @@ textarea.input{resize:vertical;min-height:64px}
     <div class="runtime" id="runtimeBox"></div>
   </section>
 
-  <section class="card night-card">
-    <div class="row-between">
-      <div>
-        <h2>夜间休眠</h2>
-        <p class="hint">休眠时段内暂停自动转发，监听群仍然保持屏蔽指令状态；开始和结束会向通知群各发一条消息。</p>
-      </div>
-      <label class="switch">
-        <input type="checkbox" id="nightEnable">
-        <span class="slider"></span>
-        <span>启用</span>
-      </label>
-    </div>
-    <div class="night-grid">
-      <div class="field">
-        <span class="field-label">开始时间</span>
-        <input type="time" class="input" id="nightStart">
-      </div>
-      <div class="field">
-        <span class="field-label">结束时间</span>
-        <input type="time" class="input" id="nightEnd">
-      </div>
-      <div class="field">
-        <span class="field-label">私聊目标</span>
-        <label class="check" style="margin-top:7px">
-          <input type="checkbox" id="nightPausePrivate">
-          <span>休眠时也暂停私聊转发</span>
-        </label>
-      </div>
-    </div>
-    <div class="field" style="margin-top:16px">
-      <span class="field-label">通知群号<span class="hint-inline">休眠开始 / 结束时向这些群发消息</span></span>
-      <div class="chips" id="nightChips">
-        <input type="text" class="chip-input" id="nightInput" data-chip-input="night" placeholder="输入群号后回车，可一次粘贴多个">
-      </div>
-    </div>
-    <div class="night-text-grid">
-      <div class="field">
-        <span class="field-label">开始通知文案</span>
-        <input type="text" class="input" id="nightStartText">
-      </div>
-      <div class="field">
-        <span class="field-label">结束通知文案</span>
-        <input type="text" class="input" id="nightEndText">
-      </div>
-    </div>
-  </section>
-
   <div class="section-head">
     <div>
       <h2>监控组</h2>
-      <p class="hint">每组独立配置：群号 + 规则 + 转发目标；可在组内开启「屏蔽本组群消息」。</p>
+      <p class="hint">每组独立选择自动监控或手动触发，并单独配置群号、规则、转发目标和夜间休眠。</p>
     </div>
     <button type="button" id="btnAddGroup" class="btn">+ 新建监控组</button>
   </div>
@@ -424,15 +377,6 @@ textarea.input{resize:vertical;min-height:64px}
       dedupe_seconds: 600,
       dedupe_scope: 'sender',
       dedupe_daily: false,
-      night: {
-        enable: true,
-        start: '02:00',
-        end: '07:00',
-        notify_groups: [],
-        pause_private: false,
-        start_text: '夜间休眠开始：02:00-07:00 暂停自动转发，群消息保持静默。',
-        end_text: '夜间休眠结束：已恢复自动转发。'
-      },
       groups: []
     },
     defaults: null,
@@ -570,7 +514,9 @@ textarea.input{resize:vertical;min-height:64px}
         id: g.id || uid(),
         name: g.name || ('监控组 ' + (i + 1)),
         enabled: g.enabled !== false,
+        mode: g.mode === 'manual' ? 'manual' : 'auto',
         silent: g.silent === true,
+        night: normalizeNight(g.night),
         start_delay: Number(g.start_delay) > 0 ? Number(g.start_delay) : 0,
         batch_size: Number(g.batch_size) > 0 ? Number(g.batch_size) : 0,
         batch_sleep: Number(g.batch_sleep) > 0 ? Number(g.batch_sleep) : 0,
@@ -587,7 +533,6 @@ textarea.input{resize:vertical;min-height:64px}
         ? 600 : Number(cfg.dedupe_seconds),
       dedupe_scope: cfg.dedupe_scope || 'sender',
       dedupe_daily: cfg.dedupe_daily === true,
-      night: normalizeNight(cfg.night),
       groups: groups
     };
   }
@@ -642,31 +587,10 @@ textarea.input{resize:vertical;min-height:64px}
     $('#dedupeScope').value = state.config.dedupe_scope;
     $('#dedupeDaily').checked = !!state.config.dedupe_daily;
     $('#dedupeInput').disabled = !!state.config.dedupe_daily;
-    renderNight();
     renderGroups();
     renderRuntime();
     renderWarnings();
     updateDirtyUi();
-  }
-
-  function renderNight() {
-    var night = state.config.night;
-    $('#nightEnable').checked = !!night.enable;
-    $('#nightStart').value = night.start;
-    $('#nightEnd').value = night.end;
-    $('#nightPausePrivate').checked = !!night.pause_private;
-    $('#nightStartText').value = night.start_text;
-    $('#nightEndText').value = night.end_text;
-    var box = $('#nightChips');
-    var input = $('#nightInput');
-    $all('.chip', box).forEach(function (n) { n.remove(); });
-    night.notify_groups.forEach(function (v) {
-      var chip = document.createElement('span');
-      chip.className = 'chip';
-      chip.innerHTML = esc(v) +
-        '<button type="button" class="chip-x" data-act="del-night-group" data-value="' + esc(v) + '">×</button>';
-      box.insertBefore(chip, input);
-    });
   }
 
   function targetLabel(t) {
@@ -690,8 +614,15 @@ textarea.input{resize:vertical;min-height:64px}
     }).join('');
   }
 
-  function targetSelect(g) {
-    var kind = targetKinds[g.id] || 'private';
+  function nightChips(g) {
+    return g.night.notify_groups.map(function (v) {
+      return '<span class="chip">' + esc(v) +
+        '<button type="button" class="chip-x" data-act="del-night-target" data-g="' + esc(g.id) +
+        '" data-value="' + esc(v) + '">×</button></span>';
+    }).join('');
+  }
+
+  function targetSelect(g) {    var kind = targetKinds[g.id] || 'private';
     return '<select class="input target-kind" data-target-kind="' + esc(g.id) + '">' +
       '<option value="private"' + (kind === 'private' ? ' selected' : '') + '>好友私聊</option>' +
       '<option value="group"' + (kind === 'group' ? ' selected' : '') + '>群聊</option>' +
@@ -749,8 +680,9 @@ textarea.input{resize:vertical;min-height:64px}
   function groupHtml(g) {
     var isCollapsed = !!collapsed[g.id];
     var summary = g.group_ids.length + ' 个群 · ' + g.rules.length + ' 条规则 · ' + g.targets.length + ' 个目标' +
+      (g.mode === 'manual' ? ' · 手动触发' : ' · 自动监控') +
       (g.silent ? ' · 静默' : '') +
-      ((Number(g.start_delay) > 0 || Number(g.batch_size) > 0) ? ' · 节流' : '');
+      (g.mode === 'auto' && (Number(g.start_delay) > 0 || Number(g.batch_size) > 0) ? ' · 节流' : '');
     var body = '';
     if (!isCollapsed) {
       body = '<div class="group-body">' +
@@ -763,20 +695,65 @@ textarea.input{resize:vertical;min-height:64px}
           '</div>' +
         '</div>' +
         '<div class="silent-row">' +
+          '<div><b>运行模式</b>' +
+            '<p class="hint">自动监控会持续转发；手动触发只在发送「开始抓取」后的 5 分钟内转发。</p></div>' +
+          '<select class="input" style="max-width:180px" data-g="' + esc(g.id) + '" data-field="mode">' +
+            '<option value="auto"' + (g.mode === 'auto' ? ' selected' : '') + '>自动监控</option>' +
+            '<option value="manual"' + (g.mode === 'manual' ? ' selected' : '') + '>手动触发</option>' +
+          '</select>' +
+        '</div>' +
+        '<div class="silent-row">' +
           '<label class="switch sm"><input type="checkbox" data-g="' + esc(g.id) + '" data-field="silent"' +
             (g.silent ? ' checked' : '') + '><span class="slider"></span></label>' +
           '<div><b>屏蔽本组群消息</b>' +
             '<p class="hint">开启后，本组内所有群里的任何消息都不会触发回复、指令或 AI，只保留卡片监控与转发。</p></div>' +
         '</div>' +
-        '<div class="throttle-block">' +
-          '<div class="throttle-head"><span class="field-label">转发节流</span>' +
-            '<span class="hint">启动等待 → 转发 N 条 → 休眠 → 循环；填 0 表示不限</span></div>' +
-          '<div class="throttle-grid">' +
-            numField(g, 'start_delay', '启动等待（秒）') +
-            numField(g, 'batch_size', '每批条数') +
-            numField(g, 'batch_sleep', '批间休眠（秒）') +
-          '</div>' +
-        '</div>' +
+        (g.mode === 'manual'
+          ? '<div class="throttle-block"><div class="throttle-head"><span class="field-label">手动触发</span>' +
+              '<span class="hint">发送「开始抓取」到本组结果群，5 分钟内不限条数；仍然去重，不受夜间休眠限制。</span></div></div>'
+          : '<div class="throttle-block">' +
+              '<div class="throttle-head"><span class="field-label">转发节流</span>' +
+                '<span class="hint">启动等待 → 转发 N 条 → 休眠 → 循环；填 0 表示不限</span></div>' +
+              '<div class="throttle-grid">' +
+                numField(g, 'start_delay', '启动等待（秒）') +
+                numField(g, 'batch_size', '每批条数') +
+                numField(g, 'batch_sleep', '批间休眠（秒）') +
+              '</div>' +
+            '</div>' +
+            '<div class="throttle-block">' +
+              '<div class="throttle-head"><span class="field-label">夜间休眠</span>' +
+                '<label class="switch sm"><input type="checkbox" data-g="' + esc(g.id) +
+                  '" data-field="night.enable"' + (g.night.enable ? ' checked' : '') +
+                  '><span class="slider"></span></label></div>' +
+              '<p class="hint">休眠期间暂停本组自动转发，监听群仍然保持屏蔽；开始和结束向通知群各发一条消息。</p>' +
+              '<div class="night-grid">' +
+                '<label class="field"><span class="field-label">开始时间</span>' +
+                  '<input type="time" class="input" data-g="' + esc(g.id) + '" data-field="night.start" value="' +
+                  esc(g.night.start) + '"></label>' +
+                '<label class="field"><span class="field-label">结束时间</span>' +
+                  '<input type="time" class="input" data-g="' + esc(g.id) + '" data-field="night.end" value="' +
+                  esc(g.night.end) + '"></label>' +
+                '<label class="check" style="margin-top:22px"><input type="checkbox" data-g="' + esc(g.id) +
+                  '" data-field="night.pause_private"' + (g.night.pause_private ? ' checked' : '') +
+                  '><span>休眠时也暂停私聊转发</span></label>' +
+              '</div>' +
+              '<div class="field" style="margin-top:12px">' +
+                '<span class="field-label">通知群号<span class="hint-inline">休眠开始 / 结束时向这些群发消息</span></span>' +
+                '<div class="chips" data-chip-wrap="night" data-g="' + esc(g.id) + '">' +
+                  nightChips(g) +
+                  '<input type="text" class="chip-input" data-chip-input="night" data-g="' + esc(g.id) +
+                  '" placeholder="输入群号后回车">' +
+                '</div>' +
+              '</div>' +
+              '<div class="night-text-grid">' +
+                '<label class="field"><span class="field-label">开始通知文案</span>' +
+                  '<input type="text" class="input" data-g="' + esc(g.id) + '" data-field="night.start_text" value="' +
+                  esc(g.night.start_text) + '"></label>' +
+                '<label class="field"><span class="field-label">结束通知文案</span>' +
+                  '<input type="text" class="input" data-g="' + esc(g.id) + '" data-field="night.end_text" value="' +
+                  esc(g.night.end_text) + '"></label>' +
+              '</div>' +
+            '</div>') +
         '<div class="field-block">' +
           '<span class="field-label">转发目标<span class="hint-inline">命中后把卡片原样发到这些会话</span></span>' +
           '<div class="chips" data-chip-wrap="targets" data-g="' + esc(g.id) + '">' +
@@ -847,12 +824,15 @@ textarea.input{resize:vertical;min-height:64px}
       '规则 ' + rt.rules + ' 条',
       '静默群 ' + rt.blocked_groups + ' 个'
     ];
-    if (rt.night) {
-      parts.push('夜间休眠 ' + rt.night.start + '-' + rt.night.end +
-        (rt.night.enable ? (rt.night.active ? '（休眠中）' : '') : '（未开启）'));
+    if (rt.night && rt.night.active) {
+      parts.push('夜间休眠中：' + rt.night.active_groups.map(function (g) {
+        return g.name + ' ' + g.start + '-' + g.end;
+      }).join('、'));
     }
     if (rt.manual && rt.manual.active) {
-      parts.push('手动抓取中（剩余 ' + rt.manual.remaining + ' 秒）');
+      parts.push('手动抓取中：' + rt.manual.active_groups.map(function (g) {
+        return g.name + '（剩余 ' + g.remaining + ' 秒）';
+      }).join('、'));
     }
     var html = '<div class="runtime-line">' + parts.map(function (p) {
       return '<span>' + esc(p) + '</span>';
@@ -966,11 +946,12 @@ textarea.input{resize:vertical;min-height:64px}
     var gid = input.getAttribute('data-g');
     var added = false;
     if (kind === 'night') {
-      added = addMany(state.config.night.notify_groups, raw);
+      var nightGroup = findGroup(gid);
+      if (nightGroup) added = addMany(nightGroup.night.notify_groups, raw);
       if (added) {
         markDirty();
-        renderNight();
-        setTimeout(function () { focusChip('night'); }, 30);
+        render();
+        setTimeout(function () { focusChip('night', gid); }, 30);
       }
       return;
     }
@@ -1003,7 +984,9 @@ textarea.input{resize:vertical;min-height:64px}
       id: uid(),
       name: useTemplate ? '蜜薯价格监控' : ('监控组 ' + (state.config.groups.length + 1)),
       enabled: true,
+      mode: 'auto',
       silent: false,
+      night: normalizeNight(null),
       start_delay: 0,
       batch_size: 0,
       batch_sleep: 0,
@@ -1082,7 +1065,16 @@ textarea.input{resize:vertical;min-height:64px}
       else if (field === 'min' || field === 'max') rule[field] = t.value === '' ? null : Number(t.value);
       else rule[field] = t.value;
     } else {
-      if (field === 'enabled' || field === 'silent') group[field] = t.checked;
+      if (field.indexOf('night.') === 0) {
+        var nf = field.slice(6);
+        if (nf === 'enable' || nf === 'pause_private') group.night[nf] = t.checked;
+        else group.night[nf] = t.value;
+      } else if (field === 'mode') {
+        group.mode = t.value === 'manual' ? 'manual' : 'auto';
+        markDirty();
+        render();
+        return;
+      } else if (field === 'enabled' || field === 'silent') group[field] = t.checked;
       else group[field] = t.value;
     }
     markDirty();
@@ -1096,13 +1088,14 @@ textarea.input{resize:vertical;min-height:64px}
     var rid = btn.getAttribute('data-r');
     var group = findGroup(gid);
 
-    if (act === 'del-night-group') {
-      var nightGroup = btn.getAttribute('data-value');
-      state.config.night.notify_groups = state.config.night.notify_groups.filter(function (v) {
-        return v !== nightGroup;
+    if (act === 'del-night-target') {
+      if (!group) return;
+      var nightTarget = btn.getAttribute('data-value');
+      group.night.notify_groups = group.night.notify_groups.filter(function (v) {
+        return v !== nightTarget;
       });
       markDirty();
-      renderNight();
+      render();
       return;
     }
 
@@ -1185,30 +1178,6 @@ textarea.input{resize:vertical;min-height:64px}
     $('#dedupeDaily').addEventListener('change', function (e) {
       state.config.dedupe_daily = !!e.target.checked;
       $('#dedupeInput').disabled = state.config.dedupe_daily;
-      markDirty();
-    });
-    $('#nightEnable').addEventListener('change', function (e) {
-      state.config.night.enable = !!e.target.checked;
-      markDirty();
-    });
-    $('#nightStart').addEventListener('change', function (e) {
-      state.config.night.start = e.target.value || '02:00';
-      markDirty();
-    });
-    $('#nightEnd').addEventListener('change', function (e) {
-      state.config.night.end = e.target.value || '07:00';
-      markDirty();
-    });
-    $('#nightPausePrivate').addEventListener('change', function (e) {
-      state.config.night.pause_private = !!e.target.checked;
-      markDirty();
-    });
-    $('#nightStartText').addEventListener('input', function (e) {
-      state.config.night.start_text = e.target.value;
-      markDirty();
-    });
-    $('#nightEndText').addEventListener('input', function (e) {
-      state.config.night.end_text = e.target.value;
       markDirty();
     });
 
