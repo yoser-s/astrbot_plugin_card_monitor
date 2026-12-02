@@ -302,7 +302,7 @@ textarea.input{resize:vertical;min-height:64px}
     <div class="row-between">
       <div>
         <h2>全局设置</h2>
-        <p class="hint">关闭总开关后所有监控与静默都会停止；保存后立即生效。自动监控组持续转发，手动触发组发送「开始抓取」后按设置时长转发。</p>
+        <p class="hint">关闭总开关后所有监控与静默都会停止；保存后立即生效。自动监控组持续转发，手动触发组发送「开始抓取」后按设置时长转发（可加数字临时指定下限）。</p>
       </div>
       <label class="switch">
         <input type="checkbox" id="enableSwitch">
@@ -711,7 +711,7 @@ textarea.input{resize:vertical;min-height:64px}
         '</div>' +
         (g.mode === 'manual'
           ? '<div class="throttle-block"><div class="throttle-head"><span class="field-label">手动触发</span>' +
-              '<span class="hint">在结果群发送「开始抓取」，按设置时长转发；保留去重。</span></div>' +
+              '<span class="hint">在结果群发送「开始抓取」，按设置时长转发；保留去重。发送「开始抓取 100」可临时指定数值下限。</span></div>' +
               '<div class="throttle-grid">' +
                 numField(g, 'manual_seconds', '抓取时长（秒）') +
               '</div></div>'
@@ -835,7 +835,9 @@ textarea.input{resize:vertical;min-height:64px}
     }
     if (rt.manual && rt.manual.active) {
       parts.push('手动抓取中：' + rt.manual.active_groups.map(function (g) {
-        return g.name + '（剩余 ' + g.remaining + ' 秒）';
+        var extra = (g.min_override === null || g.min_override === undefined)
+          ? '' : '，下限 ' + g.min_override;
+        return g.name + '（剩余 ' + g.remaining + ' 秒' + extra + '）';
       }).join('、'));
     }
     var html = '<div class="runtime-line">' + parts.map(function (p) {

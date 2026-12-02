@@ -83,7 +83,7 @@ class RawJson(Json):
     PLUGIN_NAME,
     "yosers",
     "按监控组监控群卡片消息：一组可包含多个群、多条规则与多个转发目标",
-    "0.5.2",
+    "0.5.3",
 )
 class CardMonitorPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -570,6 +570,7 @@ class CardMonitorPlugin(Star):
             {
                 "name": g["name"],
                 "remaining": max(0, int(self._manual_remaining(g["id"]))),
+                "min_override": self._manual_min_override(g["id"]),
             }
             for g in manual_groups
             if self._is_manual_active(g["id"])
@@ -792,6 +793,20 @@ class CardMonitorPlugin(Star):
                 remaining = max(remaining, until - now)
         return remaining
 
+    def _manual_min_override(self, group_id: str) -> int | None:
+        now = time.time()
+        newest = None
+        for session in self._manual_sessions.values():
+            if session["groups"].get(group_id, 0) <= now:
+                continue
+            if newest is None or session.get("started_at", 0) >= newest.get(
+                "started_at", 0
+            ):
+                newest = session
+        if newest is None:
+            return None
+        return newest.get("min_override")
+
     def _should_forward_now(self, group: dict) -> bool:
         if not group.get("enabled"):
             return False
@@ -828,16 +843,26 @@ class CardMonitorPlugin(Star):
             return f"{seconds // 60} 分钟"
         return f"{seconds} 秒"
 
-    def _manual_start_text(self, durations: list[int], restarted: bool) -> str:
+    def _manual_start_text(
+        self, durations: list[int], restarted: bool, min_override: int | None = None
+    ) -> str:
         prefix = "已重新开始抓取" if restarted else "已开始抓取"
         unique = sorted(set(durations))
         if len(unique) == 1:
-            return f"{prefix}，持续 {self._format_duration(unique[0])}，命中后自动转发。"
-        joined = " / ".join(self._format_duration(d) for d in unique)
-        return f"{prefix}，各组时长 {joined}，命中后自动转发。"
+            text = f"{prefix}，持续 {self._format_duration(unique[0])}"
+        else:
+            joined = " / ".join(self._format_duration(d) for d in unique)
+            text = f"{prefix}，各组时长 {joined}"
+        if min_override is not None:
+            text += f"，数值下限 {min_override}"
+        return text + "，命中后自动转发。"
 
     async def _start_manual_capture(
-        self, umo: str, groups: list[dict], restarted: bool
+        self,
+        umo: str,
+        groups: list[dict],
+        restarted: bool,
+        min_override: int | None = None,
     ):
         now = time.time()
         entries = {
@@ -852,14 +877,19 @@ class CardMonitorPlugin(Star):
             task = existing.get("task")
             if task is not None and not task.done():
                 task.cancel()
-        session = {"groups": entries}
+        session = {
+            "groups": entries,
+            "min_override": min_override,
+            "started_at": now,
+        }
         session["task"] = asyncio.create_task(self._manual_timer(umo))
         self._manual_sessions[umo] = session
-        text = self._manual_start_text(durations, restarted)
+        text = self._manual_start_text(durations, restarted, min_override)
         await self._send_manual_notice(umo, text)
         logger.info(
             f"{PLUGIN_TAG} 手动抓取{'重新开始' if restarted else '已开始'} | "
-            f"监控组 {len(entries)} 个 | 会话 {umo}"
+            f"监控组 {len(entries)} 个 | 数值下限 "
+            f"{min_override if min_override is not None else '按规则'} | 会话 {umo}"
         )
 
     async def _manual_timer(self, umo: str):
@@ -888,6 +918,19 @@ class CardMonitorPlugin(Star):
         except Exception as e:
             logger.error(f"{PLUGIN_TAG} 手动抓取通知发送失败 -> {umo}: {e}")
 
+    @staticmethod
+    def _parse_manual_min(text: str) -> tuple[bool, int | None]:
+        normalized = text.lstrip("/／").strip().rstrip("。.!！")
+        match = re.fullmatch(r"开始抓取(?:\s+([\d,]+))?", normalized)
+        if not match:
+            return False, None
+        min_override = None
+        if match.group(1):
+            digits = re.sub(r"[^\d]", "", match.group(1))
+            if digits:
+                min_override = max(0, min(999999999, int(digits)))
+        return True, min_override
+
     @filter.event_message_type(filter.EventMessageType.ALL, priority=3000)
     async def on_manual_command(self, event: AstrMessageEvent):
         if not self._data["enable"]:
@@ -902,8 +945,8 @@ class CardMonitorPlugin(Star):
                     text = ""
         if not text:
             return
-        normalized = text.lstrip("/／").strip().rstrip("。.!！")
-        if normalized != "开始抓取":
+        matched, min_override = self._parse_manual_min(text)
+        if not matched:
             return
         if str(event.get_sender_id()) == str(event.get_self_id()):
             return
@@ -914,7 +957,7 @@ class CardMonitorPlugin(Star):
             event.stop_event()
             return
         restarted = umo in self._manual_sessions
-        await self._start_manual_capture(umo, groups, restarted)
+        await self._start_manual_capture(umo, groups, restarted, min_override)
         event.stop_event()
 
     @filter.platform_adapter_type(filter.PlatformAdapterType.AIOCQHTTP)
@@ -952,10 +995,11 @@ class CardMonitorPlugin(Star):
                 payload, ensure_ascii=False
             )
             for monitor_group in monitor_groups:
+                min_override = self._manual_min_override(monitor_group["id"])
                 for rule in monitor_group["rules"]:
                     if not rule["enabled"] or not rule["pattern"]:
                         continue
-                    value = self._match_rule(rule, joined, payload)
+                    value = self._match_rule(rule, joined, payload, min_override)
                     if value is None:
                         continue
                     await self._forward(
@@ -963,7 +1007,13 @@ class CardMonitorPlugin(Star):
                     )
                     break
 
-    def _match_rule(self, rule: dict, joined: str, payload: dict) -> int | None:
+    def _match_rule(
+        self,
+        rule: dict,
+        joined: str,
+        payload: dict,
+        min_override: int | None = None,
+    ) -> int | None:
         haystack = joined or json.dumps(payload, ensure_ascii=False)
         keyword = rule.get("keyword") or ""
         if keyword and keyword not in haystack:
@@ -979,7 +1029,7 @@ class CardMonitorPlugin(Star):
         if not digits:
             return None
         value = int(digits)
-        low = rule.get("min")
+        low = min_override if min_override is not None else rule.get("min")
         high = rule.get("max")
         if low is not None and value < int(low):
             return None

@@ -2,7 +2,7 @@ name: astrbot_plugin_card_monitor
 desc: 按监控组监控群卡片消息：一组可包含多个群、多条规则与多个转发目标
 author: yosers
 repo: https://github.com/yoser-s/astrbot_plugin_card_monitor
-version: 0.5.2
+version: 0.5.3
 display_name: 卡片监控转发
 short_desc: 群卡片数值阈值监控与转发（可视化监控组配置）
 license: MIT
