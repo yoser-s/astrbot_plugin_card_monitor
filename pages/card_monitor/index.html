@@ -302,7 +302,7 @@ textarea.input{resize:vertical;min-height:64px}
     <div class="row-between">
       <div>
         <h2>全局设置</h2>
-        <p class="hint">关闭总开关后所有监控与静默都会停止；保存后立即生效。自动监控组持续转发，手动触发组发送「开始抓取」后转发 5 分钟。</p>
+        <p class="hint">关闭总开关后所有监控与静默都会停止；保存后立即生效。自动监控组持续转发，手动触发组发送「开始抓取」后按设置时长转发。</p>
       </div>
       <label class="switch">
         <input type="checkbox" id="enableSwitch">
@@ -518,6 +518,7 @@ textarea.input{resize:vertical;min-height:64px}
         silent: g.silent === true,
         night: normalizeNight(g.night),
         start_delay: Number(g.start_delay) > 0 ? Number(g.start_delay) : 0,
+        manual_seconds: Number(g.manual_seconds) > 0 ? Number(g.manual_seconds) : 300,
         batch_size: Number(g.batch_size) > 0 ? Number(g.batch_size) : 0,
         batch_sleep: Number(g.batch_sleep) > 0 ? Number(g.batch_sleep) : 0,
         group_ids: Array.isArray(g.group_ids) ? g.group_ids.map(String) : [],
@@ -696,7 +697,7 @@ textarea.input{resize:vertical;min-height:64px}
         '</div>' +
         '<div class="silent-row">' +
           '<div><b>运行模式</b>' +
-            '<p class="hint">自动监控会持续转发；手动触发只在发送「开始抓取」后的 5 分钟内转发。</p></div>' +
+            '<p class="hint">自动监控会持续转发；手动触发只在发送「开始抓取」后按设置时长转发。</p></div>' +
           '<select class="input" style="max-width:180px" data-g="' + esc(g.id) + '" data-field="mode">' +
             '<option value="auto"' + (g.mode === 'auto' ? ' selected' : '') + '>自动监控</option>' +
             '<option value="manual"' + (g.mode === 'manual' ? ' selected' : '') + '>手动触发</option>' +
@@ -710,7 +711,10 @@ textarea.input{resize:vertical;min-height:64px}
         '</div>' +
         (g.mode === 'manual'
           ? '<div class="throttle-block"><div class="throttle-head"><span class="field-label">手动触发</span>' +
-              '<span class="hint">发送「开始抓取」到本组结果群，5 分钟内不限条数；仍然去重，不受夜间休眠限制。</span></div></div>'
+              '<span class="hint">在结果群发送「开始抓取」，按设置时长转发；保留去重。</span></div>' +
+              '<div class="throttle-grid">' +
+                numField(g, 'manual_seconds', '抓取时长（秒）') +
+              '</div></div>'
           : '<div class="throttle-block">' +
               '<div class="throttle-head"><span class="field-label">转发节流</span>' +
                 '<span class="hint">启动等待 → 转发 N 条 → 休眠 → 循环；填 0 表示不限</span></div>' +
@@ -988,6 +992,7 @@ textarea.input{resize:vertical;min-height:64px}
       silent: false,
       night: normalizeNight(null),
       start_delay: 0,
+      manual_seconds: 300,
       batch_size: 0,
       batch_sleep: 0,
       group_ids: [],

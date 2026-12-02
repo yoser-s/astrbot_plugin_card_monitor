@@ -27,11 +27,10 @@ DEFAULT_NIGHT_END = "07:00"
 DEFAULT_NIGHT_START_TEXT = "夜间休眠开始：02:00-07:00 暂停自动转发，群消息保持静默。"
 DEFAULT_NIGHT_END_TEXT = "夜间休眠结束：已恢复自动转发。"
 NIGHT_CHECK_INTERVAL = 20
-MANUAL_CAPTURE_SECONDS = 300
-MANUAL_START_TEXT = "已开始抓取：接下来 5 分钟不限条数转发，夜间休眠也不会暂停；5 分钟后自动结束。"
-MANUAL_RESTART_TEXT = "抓取已重新计时：再持续 5 分钟。"
-MANUAL_END_TEXT = "抓取已结束：已恢复静默监控，不再自动转发。"
-MANUAL_NO_GROUP_TEXT = "当前会话不是任何手动模式监控组的结果群，无法开启抓取。"
+MANUAL_START_TEXT = "已开始抓取，命中后自动转发。"
+MANUAL_RESTART_TEXT = "已重新开始抓取。"
+MANUAL_END_TEXT = "抓取已结束。"
+MANUAL_NO_GROUP_TEXT = "当前群不是结果群，无法开始抓取。"
 
 DEFAULT_RULE = {
     "name": "蜜薯价格",
@@ -86,7 +85,7 @@ class RawJson(Json):
     PLUGIN_NAME,
     "yosers",
     "按监控组监控群卡片消息：一组可包含多个群、多条规则与多个转发目标",
-    "0.5.0",
+    "0.5.1",
 )
 class CardMonitorPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -391,6 +390,9 @@ class CardMonitorPlugin(Star):
             "batch_size": max(0, min(10000, _to_int(raw.get("batch_size", 0), 0))),
             "batch_sleep": max(0, min(MAX_DEDUPE, _to_int(raw.get("batch_sleep", 0), 0))),
             "group_ids": self._norm_ids(raw.get("group_ids", [])),
+            "manual_seconds": max(
+                10, min(86400, _to_int(raw.get("manual_seconds", 300), 300))
+            ),
             "rules": rules,
             "targets": targets,
         }
@@ -778,7 +780,8 @@ class CardMonitorPlugin(Star):
     def _is_manual_active(self, group_id: str) -> bool:
         now = time.time()
         for session in self._manual_sessions.values():
-            if session["until"] > now and group_id in session["group_ids"]:
+            until = session["groups"].get(group_id, 0)
+            if until > now:
                 return True
         return False
 
@@ -786,8 +789,9 @@ class CardMonitorPlugin(Star):
         now = time.time()
         remaining = 0.0
         for session in self._manual_sessions.values():
-            if session["until"] > now and group_id in session["group_ids"]:
-                remaining = max(remaining, session["until"] - now)
+            until = session["groups"].get(group_id, 0)
+            if until > now:
+                remaining = max(remaining, until - now)
         return remaining
 
     def _should_forward_now(self, group: dict) -> bool:
@@ -824,23 +828,23 @@ class CardMonitorPlugin(Star):
         self, umo: str, groups: list[dict], restarted: bool
     ):
         now = time.time()
-        group_ids = {group["id"] for group in groups}
+        entries = {
+            group["id"]: now + max(10, int(group.get("manual_seconds", 300)))
+            for group in groups
+        }
         existing = self._manual_sessions.get(umo)
         if existing:
             task = existing.get("task")
             if task is not None and not task.done():
                 task.cancel()
-        session = {
-            "until": now + MANUAL_CAPTURE_SECONDS,
-            "group_ids": group_ids,
-        }
+        session = {"groups": entries}
         session["task"] = asyncio.create_task(self._manual_timer(umo))
         self._manual_sessions[umo] = session
         text = MANUAL_RESTART_TEXT if restarted else MANUAL_START_TEXT
         await self._send_manual_notice(umo, text)
         logger.info(
-            f"{PLUGIN_TAG} 手动抓取{'重新计时' if restarted else '已开始'} | "
-            f"{MANUAL_CAPTURE_SECONDS} 秒 | 监控组 {len(group_ids)} 个 | 会话 {umo}"
+            f"{PLUGIN_TAG} 手动抓取{'重新开始' if restarted else '已开始'} | "
+            f"监控组 {len(entries)} 个 | 会话 {umo}"
         )
 
     async def _manual_timer(self, umo: str):
@@ -849,10 +853,11 @@ class CardMonitorPlugin(Star):
             if session is None:
                 return
             while True:
-                remaining = session["until"] - time.time()
-                if remaining <= 0:
+                now = time.time()
+                future = [until for until in session["groups"].values() if until > now]
+                if not future:
                     break
-                await asyncio.sleep(min(remaining, 5))
+                await asyncio.sleep(min(max(future) - now, 5))
             if self._manual_sessions.get(umo) is session:
                 self._manual_sessions.pop(umo, None)
                 await self._send_manual_notice(umo, MANUAL_END_TEXT)
