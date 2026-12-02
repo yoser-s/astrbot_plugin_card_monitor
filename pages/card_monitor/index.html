@@ -302,7 +302,7 @@ textarea.input{resize:vertical;min-height:64px}
     <div class="row-between">
       <div>
         <h2>全局设置</h2>
-        <p class="hint">关闭总开关后所有监控与静默都会停止；保存后立即生效，无需重启。</p>
+        <p class="hint">关闭总开关后所有监控与静默都会停止；保存后立即生效。发送「开始抓取」开启 5 分钟连续转发，未开启时只静默监控、不自动转发。</p>
       </div>
       <label class="switch">
         <input type="checkbox" id="enableSwitch">
@@ -850,6 +850,9 @@ textarea.input{resize:vertical;min-height:64px}
     if (rt.night) {
       parts.push('夜间休眠 ' + rt.night.start + '-' + rt.night.end +
         (rt.night.enable ? (rt.night.active ? '（休眠中）' : '') : '（未开启）'));
+    }
+    if (rt.manual && rt.manual.active) {
+      parts.push('手动抓取中（剩余 ' + rt.manual.remaining + ' 秒）');
     }
     var html = '<div class="runtime-line">' + parts.map(function (p) {
       return '<span>' + esc(p) + '</span>';

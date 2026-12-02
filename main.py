@@ -27,6 +27,10 @@ DEFAULT_NIGHT_END = "07:00"
 DEFAULT_NIGHT_START_TEXT = "夜间休眠开始：02:00-07:00 暂停自动转发，群消息保持静默。"
 DEFAULT_NIGHT_END_TEXT = "夜间休眠结束：已恢复自动转发。"
 NIGHT_CHECK_INTERVAL = 20
+MANUAL_CAPTURE_SECONDS = 300
+MANUAL_START_TEXT = "已开始抓取：接下来 5 分钟不限条数转发，夜间休眠也不会暂停；5 分钟后自动结束。"
+MANUAL_RESTART_TEXT = "抓取已重新计时：再持续 5 分钟。"
+MANUAL_END_TEXT = "抓取已结束：已恢复静默监控，不再自动转发。"
 
 DEFAULT_RULE = {
     "name": "蜜薯价格",
@@ -81,7 +85,7 @@ class RawJson(Json):
     PLUGIN_NAME,
     "yosers",
     "按监控组监控群卡片消息：一组可包含多个群、多条规则与多个转发目标",
-    "0.3.2",
+    "0.4.0",
 )
 class CardMonitorPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -92,6 +96,9 @@ class CardMonitorPlugin(Star):
         self._loaded_at = time.strftime("%Y-%m-%d %H:%M:%S")
         self._night_active = False
         self._night_task: asyncio.Task | None = None
+        self._manual_until = 0.0
+        self._manual_task: asyncio.Task | None = None
+        self._manual_umo = ""
         self._store_path = self._resolve_store_path()
         self._data = self._load_store()
         self._compile()
@@ -121,6 +128,13 @@ class CardMonitorPlugin(Star):
             except asyncio.CancelledError:
                 pass
             self._night_task = None
+        if self._manual_task is not None:
+            self._manual_task.cancel()
+            try:
+                await self._manual_task
+            except asyncio.CancelledError:
+                pass
+            self._manual_task = None
 
     # ------------------------------------------------------------------
     # 配置存储
@@ -531,6 +545,10 @@ class CardMonitorPlugin(Star):
                 "end": self._data["night"]["end"],
                 "notify_groups": self._data["night"]["notify_groups"],
             },
+            "manual": {
+                "active": self._is_manual_active(),
+                "remaining": max(0, int(self._manual_until - time.time())),
+            },
             "last_hit": self._last_hit,
             "warnings": self._warnings,
             "loaded_at": self._loaded_at,
@@ -558,7 +576,8 @@ class CardMonitorPlugin(Star):
                 active = self._is_night_now()
                 if active != self._night_active:
                     self._night_active = active
-                    await self._send_night_notice(active)
+                    if not self._is_manual_active():
+                        await self._send_night_notice(active)
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -694,6 +713,70 @@ class CardMonitorPlugin(Star):
     # ------------------------------------------------------------------
     # 事件处理
     # ------------------------------------------------------------------
+    def _is_manual_active(self) -> bool:
+        return self._manual_until > time.time()
+
+    def _event_umo(self, event: AstrMessageEvent) -> str:
+        platform_id = event.get_platform_id()
+        group_id = self._digits(event.get_group_id())
+        if group_id:
+            return f"{platform_id}:GroupMessage:{group_id}"
+        return f"{platform_id}:FriendMessage:{event.get_sender_id()}"
+
+    async def _start_manual_capture(self, umo: str, restarted: bool):
+        self._manual_until = time.time() + MANUAL_CAPTURE_SECONDS
+        self._manual_umo = umo
+        if self._manual_task is not None and not self._manual_task.done():
+            self._manual_task.cancel()
+        self._manual_task = asyncio.create_task(self._manual_timer())
+        text = MANUAL_RESTART_TEXT if restarted else MANUAL_START_TEXT
+        await self._send_manual_notice(umo, text)
+        logger.info(
+            f"{PLUGIN_TAG} 手动抓取{'重新计时' if restarted else '已开始'} | "
+            f"{MANUAL_CAPTURE_SECONDS} 秒 | 通知会话 {umo}"
+        )
+
+    async def _manual_timer(self):
+        try:
+            await asyncio.sleep(MANUAL_CAPTURE_SECONDS)
+            self._manual_until = 0
+            await self._send_manual_notice(self._manual_umo, MANUAL_END_TEXT)
+            logger.info(f"{PLUGIN_TAG} 手动抓取已结束，恢复静默监控")
+        except asyncio.CancelledError:
+            raise
+
+    async def _send_manual_notice(self, umo: str, text: str):
+        if not umo:
+            return
+        try:
+            await self.context.send_message(umo, MessageChain([Plain(text)]))
+        except Exception as e:
+            logger.error(f"{PLUGIN_TAG} 手动抓取通知发送失败 -> {umo}: {e}")
+
+    @filter.event_message_type(filter.EventMessageType.ALL, priority=3000)
+    async def on_manual_command(self, event: AstrMessageEvent):
+        if not self._data["enable"]:
+            return
+        text = str(getattr(event, "message_str", "") or "").strip()
+        if not text:
+            getter = getattr(event, "get_message_str", None)
+            if callable(getter):
+                try:
+                    text = str(getter() or "").strip()
+                except Exception:
+                    text = ""
+        if not text:
+            return
+        normalized = text.lstrip("/／").strip().rstrip("。.!！")
+        if normalized != "开始抓取":
+            return
+        if str(event.get_sender_id()) == str(event.get_self_id()):
+            return
+        umo = self._event_umo(event)
+        restarted = self._is_manual_active()
+        await self._start_manual_capture(umo, restarted)
+        event.stop_event()
+
     @filter.platform_adapter_type(filter.PlatformAdapterType.AIOCQHTTP)
     @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE, priority=2000)
     async def on_group_card(self, event: AstrMessageEvent):
@@ -704,13 +787,16 @@ class CardMonitorPlugin(Star):
             return
         monitor_groups = self._group_index.get(group_id, [])
         night_active = self._is_night_now()
-        is_blocked = group_id in self._blocked or (night_active and bool(monitor_groups))
+        manual_active = self._is_manual_active()
+        is_blocked = group_id in self._blocked or (
+            bool(monitor_groups) and (night_active or not manual_active)
+        )
         if not monitor_groups and not is_blocked:
             return
 
         if (
             monitor_groups
-            and not night_active
+            and manual_active
             and str(event.get_sender_id()) != str(event.get_self_id())
         ):
             await self._check_card(event, group_id, monitor_groups)
@@ -822,7 +908,8 @@ class CardMonitorPlugin(Star):
             )
             return
 
-        if self._is_night_now():
+        manual_active = self._is_manual_active()
+        if self._is_night_now() and not manual_active:
             night = self._data["night"]
             if night["pause_private"]:
                 logger.info(
@@ -840,50 +927,52 @@ class CardMonitorPlugin(Star):
         throttle = self._throttle.setdefault(
             monitor_group["id"], {"next_at": now, "count": 0}
         )
-        if now < throttle["next_at"]:
-            logger.info(
-                f"{PLUGIN_TAG} 监控组「{monitor_group['name']}」节流等待中，"
-                f"剩余 {int(throttle['next_at'] - now)} 秒，跳过群 {group_id}"
-            )
-            return
         batch_size = monitor_group.get("batch_size", 0)
-        if batch_size > 0 and throttle["count"] >= batch_size:
-            batch_sleep = monitor_group.get("batch_sleep", 0)
-            throttle["next_at"] = now + batch_sleep
-            throttle["count"] = 0
-            logger.info(
-                f"{PLUGIN_TAG} 监控组「{monitor_group['name']}」本批已满，"
-                f"休眠 {batch_sleep} 秒，跳过群 {group_id}"
-            )
-            return
-
-        key_parts = [monitor_group["id"]]
-        scope = self._data.get("dedupe_scope", "sender")
-        if scope in ("group", "group_sender"):
-            key_parts.append(group_id)
-        if scope in ("sender", "group_sender"):
-            key_parts.append(str(event.get_sender_id()))
-        key_parts.append(json.dumps(payload, sort_keys=True, ensure_ascii=False))
-        dedupe_daily = bool(self._data.get("dedupe_daily"))
-        if dedupe_daily:
-            key_parts.append(datetime.now().strftime("%Y-%m-%d"))
-        key = hashlib.md5("|".join(key_parts).encode("utf-8")).hexdigest()
-        last = self._seen.get(key, 0)
-        if dedupe_daily:
-            if last:
+        if not manual_active:
+            if now < throttle["next_at"]:
                 logger.info(
-                    f"{PLUGIN_TAG} 命中「{monitor_group['name']} / {rule['name']}={value}」"
-                    f"但今天已经转发过相同内容，跳过群 {group_id}"
+                    f"{PLUGIN_TAG} 监控组「{monitor_group['name']}」节流等待中，"
+                    f"剩余 {int(throttle['next_at'] - now)} 秒，跳过群 {group_id}"
                 )
                 return
-        elif self._data["dedupe_seconds"] > 0 and now - last < self._data["dedupe_seconds"]:
-            logger.info(
-                f"{PLUGIN_TAG} 命中「{monitor_group['name']} / {rule['name']}={value}」"
-                f"但仍在去重窗口，跳过群 {group_id}"
-            )
-            return
-        self._seen[key] = now
-        self._seen = {k: v for k, v in self._seen.items() if now - v < 86400}
+            if batch_size > 0 and throttle["count"] >= batch_size:
+                batch_sleep = monitor_group.get("batch_sleep", 0)
+                throttle["next_at"] = now + batch_sleep
+                throttle["count"] = 0
+                logger.info(
+                    f"{PLUGIN_TAG} 监控组「{monitor_group['name']}」本批已满，"
+                    f"休眠 {batch_sleep} 秒，跳过群 {group_id}"
+                )
+                return
+
+        if not manual_active:
+            key_parts = [monitor_group["id"]]
+            scope = self._data.get("dedupe_scope", "sender")
+            if scope in ("group", "group_sender"):
+                key_parts.append(group_id)
+            if scope in ("sender", "group_sender"):
+                key_parts.append(str(event.get_sender_id()))
+            key_parts.append(json.dumps(payload, sort_keys=True, ensure_ascii=False))
+            dedupe_daily = bool(self._data.get("dedupe_daily"))
+            if dedupe_daily:
+                key_parts.append(datetime.now().strftime("%Y-%m-%d"))
+            key = hashlib.md5("|".join(key_parts).encode("utf-8")).hexdigest()
+            last = self._seen.get(key, 0)
+            if dedupe_daily:
+                if last:
+                    logger.info(
+                        f"{PLUGIN_TAG} 命中「{monitor_group['name']} / {rule['name']}={value}」"
+                        f"但今天已经转发过相同内容，跳过群 {group_id}"
+                    )
+                    return
+            elif self._data["dedupe_seconds"] > 0 and now - last < self._data["dedupe_seconds"]:
+                logger.info(
+                    f"{PLUGIN_TAG} 命中「{monitor_group['name']} / {rule['name']}={value}」"
+                    f"但仍在去重窗口，跳过群 {group_id}"
+                )
+                return
+            self._seen[key] = now
+            self._seen = {k: v for k, v in self._seen.items() if now - v < 86400}
 
         self._last_hit = {
             "time": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -940,15 +1029,16 @@ class CardMonitorPlugin(Star):
                 except Exception as e2:
                     logger.error(f"{PLUGIN_TAG} 文字摘要转发也失败 -> {target}: {e2}")
 
-        throttle["count"] += 1
-        if batch_size > 0 and throttle["count"] >= batch_size:
-            batch_sleep = monitor_group.get("batch_sleep", 0)
-            throttle["next_at"] = time.time() + batch_sleep
-            throttle["count"] = 0
-            logger.info(
-                f"{PLUGIN_TAG} 监控组「{monitor_group['name']}」已转发 {batch_size} 条，"
-                f"休眠 {batch_sleep} 秒后继续"
-            )
+        if not manual_active:
+            throttle["count"] += 1
+            if batch_size > 0 and throttle["count"] >= batch_size:
+                batch_sleep = monitor_group.get("batch_sleep", 0)
+                throttle["next_at"] = time.time() + batch_sleep
+                throttle["count"] = 0
+                logger.info(
+                    f"{PLUGIN_TAG} 监控组「{monitor_group['name']}」已转发 {batch_size} 条，"
+                    f"休眠 {batch_sleep} 秒后继续"
+                )
 
     def _fallback_text(self, summary: str, payload: dict) -> str:
         links = self._collect_links(payload)
