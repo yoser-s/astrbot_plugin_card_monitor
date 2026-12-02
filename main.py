@@ -27,8 +27,6 @@ DEFAULT_NIGHT_END = "07:00"
 DEFAULT_NIGHT_START_TEXT = "夜间休眠开始：02:00-07:00 暂停自动转发，群消息保持静默。"
 DEFAULT_NIGHT_END_TEXT = "夜间休眠结束：已恢复自动转发。"
 NIGHT_CHECK_INTERVAL = 20
-MANUAL_START_TEXT = "已开始抓取，命中后自动转发。"
-MANUAL_RESTART_TEXT = "已重新开始抓取。"
 MANUAL_END_TEXT = "抓取已结束。"
 MANUAL_NO_GROUP_TEXT = "当前群不是结果群，无法开始抓取。"
 
@@ -85,7 +83,7 @@ class RawJson(Json):
     PLUGIN_NAME,
     "yosers",
     "按监控组监控群卡片消息：一组可包含多个群、多条规则与多个转发目标",
-    "0.5.1",
+    "0.5.2",
 )
 class CardMonitorPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
@@ -824,6 +822,20 @@ class CardMonitorPlugin(Star):
             and target_key in group["targets"]
         ]
 
+    @staticmethod
+    def _format_duration(seconds: int) -> str:
+        if seconds >= 60 and seconds % 60 == 0:
+            return f"{seconds // 60} 分钟"
+        return f"{seconds} 秒"
+
+    def _manual_start_text(self, durations: list[int], restarted: bool) -> str:
+        prefix = "已重新开始抓取" if restarted else "已开始抓取"
+        unique = sorted(set(durations))
+        if len(unique) == 1:
+            return f"{prefix}，持续 {self._format_duration(unique[0])}，命中后自动转发。"
+        joined = " / ".join(self._format_duration(d) for d in unique)
+        return f"{prefix}，各组时长 {joined}，命中后自动转发。"
+
     async def _start_manual_capture(
         self, umo: str, groups: list[dict], restarted: bool
     ):
@@ -832,6 +844,9 @@ class CardMonitorPlugin(Star):
             group["id"]: now + max(10, int(group.get("manual_seconds", 300)))
             for group in groups
         }
+        durations = [
+            max(10, int(group.get("manual_seconds", 300))) for group in groups
+        ]
         existing = self._manual_sessions.get(umo)
         if existing:
             task = existing.get("task")
@@ -840,7 +855,7 @@ class CardMonitorPlugin(Star):
         session = {"groups": entries}
         session["task"] = asyncio.create_task(self._manual_timer(umo))
         self._manual_sessions[umo] = session
-        text = MANUAL_RESTART_TEXT if restarted else MANUAL_START_TEXT
+        text = self._manual_start_text(durations, restarted)
         await self._send_manual_notice(umo, text)
         logger.info(
             f"{PLUGIN_TAG} 手动抓取{'重新开始' if restarted else '已开始'} | "
